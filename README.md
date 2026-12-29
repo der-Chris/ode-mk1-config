@@ -1,0 +1,69 @@
+# ode-mk1-config
+
+Change the IP address of an **Enttec Open DMX Ethernet (ODE) Mk1** without NMU.
+
+Enttec has discontinued NMU, the only official tool that could configure this
+device, and EMU can't do it. This is a small Python script with no dependencies
+that finds the node and sets a new address.
+
+> Unofficial. Not affiliated with or endorsed by Enttec. Writing settings to old
+> hardware always carries some risk. Don't try it right before a show.
+
+## Status
+
+| What | State |
+|---|---|
+| Find the node | Works |
+| Restart the node | Works |
+| Change the IP address | Works; the new address survives a power cycle |
+| Change universe, protocol, direction or name | Not supported yet |
+
+Tested on **one device**: ODE Mk1 (Rev. B), firmware 2.2, set to Art-Net output,
+subnet 0, universe 0, with the default device name. The tool refuses to write to
+anything else. After the change the node reports the same output and universe as
+before; a test with a real lamp is still to come.
+
+Tested on macOS with Python 3.14. It needs Python 3.8 or later. Linux and Windows
+are untested.
+
+## Usage
+
+1. Connect the node directly to the computer.
+2. Give the computer an address in the node's range. For a node at 2.0.0.1, that
+   could be 2.0.0.10 with subnet mask 255.0.0.0.
+3. Quit NMU, EMU, Lightkey and other lighting software. They use the same ports.
+
+```bash
+python3 odeconf.py                            # find the node
+python3 odeconf.py --set-ip 2.0.0.2           # dry run, sends no change
+python3 odeconf.py --set-ip 2.0.0.2 --write   # change the address
+python3 odeconf.py --restart                  # only restart the node
+```
+
+On macOS the tool uses the network port that leads to 2.0.0.1. If your node is in
+another range, add `--near <node IP>` or `--interface en11`.
+
+Leave power and network connected until it's finished, then write the new address
+on the device. There is no display to read it from.
+
+## Help wanted
+
+If you own an ODE Mk1, please open an issue with the output of
+`python3 odeconf.py --raw`, plus the settings shown in NMU if you still have it.
+The device-specific half of the MAC address is masked in the `reply:` line, but
+**not** in the `found:` line, so remove it there.
+
+Please don't upload Enttec software or raw network recordings here.
+
+## Tests
+
+```bash
+python3 -m unittest discover tests
+```
+
+The tests use a simulated node and don't touch the network.
+
+## More
+
+- [PROTOCOL.md](PROTOCOL.md): packet formats, open questions and sources
+- [LICENSE](LICENSE): MIT

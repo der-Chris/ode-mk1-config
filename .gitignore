@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.DS_Store
+# Recordings contain MAC addresses and other private data
+*.pcap
+*.pcapng
+# Never commit Enttec software
+*.mpkg/
+*.pkg
+*.exe
