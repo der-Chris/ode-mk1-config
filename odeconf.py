@@ -51,6 +51,11 @@ def masked(reply):
     return " ".join(parts)
 
 
+def masked_mac(mac):
+    """MAC address without its device-specific half."""
+    return mac[:3].hex(":") + ":xx:xx:xx"
+
+
 def find_interface(ip):
     if sys.platform != "darwin":
         return None
@@ -135,7 +140,7 @@ def main(argv=None):
     except OSError as e:
         sys.exit(f"Can't search on this network port ({e.strerror}).")
     for mac, (ip, d) in nodes.items():
-        print(f"found: {ip}  mac {mac.hex(':')}  type {d[10:12].hex()}  firmware {d[12] / 10}")
+        print(f"found: {ip}  mac {masked_mac(mac)}  type {d[10:12].hex()}  firmware {d[12] / 10}")
         if a.raw:
             print("reply:", masked(d))
     if not nodes:

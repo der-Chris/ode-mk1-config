@@ -88,6 +88,9 @@ class PacketTest(unittest.TestCase):
         self.assertIn("00 50 c2 xx xx xx 00 0b 16", text)
         self.assertNotIn(MAC.hex(" "), text)
 
+    def test_mac_is_masked(self):
+        self.assertEqual(odeconf.masked_mac(MAC), "00:50:c2:xx:xx:xx")
+
 
 class ToolTest(unittest.TestCase):
     def test_search_sends_no_commands(self):
@@ -95,6 +98,13 @@ class ToolTest(unittest.TestCase):
         out, code = run(node)
         self.assertIn("found: 2.0.0.1", out)
         self.assertEqual((node.commands, code), ([], None))
+
+    def test_search_output_hides_the_device(self):
+        for args in ([], ["--raw"]):
+            with self.subTest(args):
+                out, _ = run(Node(), *args)
+                self.assertIn("mac 00:50:c2:xx:xx:xx", out)
+                self.assertNotIn(MAC.hex(), "".join(c for c in out if c not in " :\n"))
 
     def test_dry_run_sends_no_commands(self):
         node = Node()

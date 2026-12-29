@@ -50,8 +50,8 @@ on the device. There is no display to read it from.
 
 If you own an ODE Mk1, please open an issue with the output of
 `python3 odeconf.py --raw`, plus the settings shown in NMU if you still have it.
-The device-specific half of the MAC address is masked in the `reply:` line, but
-**not** in the `found:` line, so remove it there.
+The device-specific half of the MAC address is masked in that output. It is
+**not** masked in the `packet:` line that `--set-ip` prints, so don't post that.
 
 Please don't upload Enttec software or raw network recordings here.
 
