@@ -43,6 +43,12 @@ python3 odeconf.py --restart                  # only restart the node
 On macOS the tool uses the network port that leads to 2.0.0.1. If your node is in
 another range, add `--near <node IP>` or `--interface en11`.
 
+The tool refuses addresses a device can't use, and the computer's own address. If
+the new address is outside the computer's range, add `--other-range`; you may then
+have to change the computer's address to reach the node again. On Linux and
+Windows the tool can't check the range, so it always asks for that option. It
+doesn't check whether another device already uses the address.
+
 Leave power and network connected until it's finished, then write the new address
 on the device. There is no display to read it from.
 

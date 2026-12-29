@@ -64,6 +64,43 @@ def find_interface(ip):
     return m and m.group(1)
 
 
+def local_networks(iface):
+    """The computer's addresses on this network port. Empty if unknown (always, except on macOS)."""
+    if sys.platform != "darwin" or not iface:
+        return []
+    out = subprocess.run(["ifconfig", iface], capture_output=True, text=True).stdout
+    return [ipaddress.IPv4Interface((ip, bin(int(mask, 16)).count("1")))
+            for ip, mask in re.findall(r"\binet (\S+) netmask (0x[0-9a-f]+)", out)]
+
+
+def is_own_address(ip):
+    """Only an address of this computer can be bound. Sends nothing."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.bind((str(ip), 0))
+        except OSError:
+            return False
+    return True
+
+
+def address_problem(ip, networks, other_range=False):
+    """Say why the node shouldn't get this address, or return None."""
+    if ip.packed[0] == 0 or ip.is_loopback or ip.is_multicast or ip.is_reserved:
+        return f"{ip} is not a usable device address."
+    matching = [n.network for n in networks if ip in n.network]
+    for net in matching:
+        if net.prefixlen < 31 and ip in (net.network_address, net.broadcast_address):
+            return f"{ip} is the network or broadcast address of {net}."
+    if is_own_address(ip):
+        return f"{ip} is this computer's own address."
+    if not matching and not other_range:
+        where = ("outside this computer's range (" + ", ".join(str(n.network) for n in networks) + ")"
+                 if networks else "in a range this tool can't check here")
+        return (f"{ip} is {where}. You may not reach the node there until you change the\n"
+                "computer's address. If that is what you want, add --other-range.")
+    return None
+
+
 def open_socket(port, iface):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -117,6 +154,8 @@ def main(argv=None):
     p = argparse.ArgumentParser(description="IP configuration for the Enttec ODE Mk1 (unofficial)")
     p.add_argument("--set-ip", metavar="IP", type=ipaddress.IPv4Address, help="new address (dry run)")
     p.add_argument("--write", action="store_true", help="really send the new address")
+    p.add_argument("--other-range", action="store_true",
+                   help="allow a new address outside this computer's range")
     p.add_argument("--restart", action="store_true", help="only restart the node")
     p.add_argument("--raw", action="store_true", help="show the full reply, MAC address masked")
     p.add_argument("--near", metavar="IP", default="2.0.0.1",
@@ -125,11 +164,17 @@ def main(argv=None):
     a = p.parse_args(argv)
     if a.write and not a.set_ip:
         p.error("--write needs --set-ip")
+    if a.other_range and not a.set_ip:
+        p.error("--other-range needs --set-ip")
     if a.restart and a.set_ip:
         p.error("use either --restart or --set-ip")
 
     iface = a.interface or find_interface(a.near)
     print("network port:", iface or "system default")
+    if a.set_ip:
+        problem = address_problem(a.set_ip, local_networks(iface), a.other_range)
+        if problem:
+            sys.exit(f"{problem}\nNothing sent.")
     try:
         tx, rx = open_socket(POLL_PORT, iface), open_socket(COMMAND_PORT, iface)
     except OSError as e:
@@ -152,7 +197,10 @@ def main(argv=None):
 
     (mac, (old_ip, reply)), = nodes.items()
     if a.restart:
-        rx.sendto(restart_packet(mac), (old_ip, COMMAND_PORT))
+        try:
+            rx.sendto(restart_packet(mac), (old_ip, COMMAND_PORT))
+        except OSError as e:
+            sys.exit(f"Sending the restart failed ({e.strerror}). Check the cable and power.")
         print("restart sent to", old_ip)
         wait_for_restart(tx, rx)
         return
@@ -167,11 +215,19 @@ def main(argv=None):
         print("Dry run, nothing changed. Add --write to send it.")
         return
 
-    rx.sendto(config, (old_ip, COMMAND_PORT))
+    try:
+        rx.sendto(config, (old_ip, COMMAND_PORT))
+    except OSError as e:
+        sys.exit(f"Sending the settings failed ({e.strerror}). The address has probably not changed.\n"
+                 "Check the cable and power, then run the tool without options to see the\n"
+                 "node's address before you try again.")
     print("settings sent to", old_ip)
     if not wait_for_restart(tx, rx):  # firmware 2.2 appears to restart by itself
-        rx.sendto(restart_packet(mac), (old_ip, COMMAND_PORT))
-        print("restart sent to", old_ip)
+        try:
+            rx.sendto(restart_packet(mac), (old_ip, COMMAND_PORT))
+            print("restart sent to", old_ip)
+        except OSError as e:  # the settings are out, so still check the address below
+            print(f"restart not sent ({e.strerror})")
         wait_for_restart(tx, rx)
     tx.close()
     rx.close()

@@ -1,5 +1,6 @@
 """Tests against a simulated node. Run with: python3 -m unittest discover tests"""
 import contextlib
+import ipaddress
 import io
 import pathlib
 import sys
@@ -10,6 +11,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import odeconf  # noqa: E402
 
 MAC = bytes.fromhex("0050c2000001")  # made up
+NETWORK = ipaddress.IPv4Interface("2.0.0.10/8")
 REPLY = (b"ESPR" + MAC + b"\x00\x0b" + b"\x16" + b"\x00" + b"Open DMX \xa0"
          + b"\x01\x00\x00" + odeconf.KNOWN_REPLY)
 
@@ -17,7 +19,8 @@ REPLY = (b"ESPR" + MAC + b"\x00\x0b" + b"\x16" + b"\x00" + b"Open DMX \xa0"
 class Node:
     """Obeys commands on the command port only, like firmware 2.2."""
 
-    def __init__(self, reply=REPLY, self_restart=True):
+    def __init__(self, reply=REPLY, self_restart=True, unreachable=()):
+        self.unreachable = unreachable  # sending these commands fails
         self.ip, self.reply, self.self_restart = "2.0.0.1", reply, self_restart
         self.pending, self.commands, self.restarts, self.queue = None, [], 0, []
 
@@ -31,6 +34,8 @@ class Node:
             if data[4] == 1:
                 self.queue.append((self.reply, self.ip))
             return
+        if head in self.unreachable:
+            raise OSError(65, "No route to host")
         self.commands.append((head, addr))
         if addr != (self.ip, odeconf.COMMAND_PORT):
             return
@@ -53,7 +58,7 @@ class Socket:
         pass
 
 
-def run(node, *args):
+def run(node, *args, networks=(NETWORK,)):
     seen = [0]
 
     def listen(socks, seconds):
@@ -66,7 +71,9 @@ def run(node, *args):
 
     out, code = io.StringIO(), None
     with mock.patch.multiple(odeconf, open_socket=lambda *a: Socket(node), listen=listen,
-                             longest_silence=silence, find_interface=lambda ip: None), \
+                             longest_silence=silence, find_interface=lambda ip: None,
+                             local_networks=lambda iface: list(networks),
+                             is_own_address=lambda ip: str(ip) == "2.0.0.10"), \
             contextlib.redirect_stdout(out):
         try:
             odeconf.main(list(args))
@@ -90,6 +97,32 @@ class PacketTest(unittest.TestCase):
 
     def test_mac_is_masked(self):
         self.assertEqual(odeconf.masked_mac(MAC), "00:50:c2:xx:xx:xx")
+
+
+class LocalAddressTest(unittest.TestCase):
+    IFCONFIG = ("en11: flags=8863<UP,BROADCAST> mtu 1500\n"
+                "\tinet6 fe80::1%en11 prefixlen 64\n"
+                "\tinet 2.0.0.10 netmask 0xff000000 broadcast 2.255.255.255\n"
+                "\tinet 192.168.1.5 netmask 0xffffff00 broadcast 192.168.1.255\n")
+
+    def networks(self, platform, iface, text=""):
+        with mock.patch.object(odeconf.sys, "platform", platform), \
+                mock.patch.object(odeconf.subprocess, "run") as r:
+            r.return_value.stdout = text
+            return [str(n) for n in odeconf.local_networks(iface)]
+
+    def test_networks_from_ifconfig(self):
+        self.assertEqual(self.networks("darwin", "en11", self.IFCONFIG),
+                         ["2.0.0.10/8", "192.168.1.5/24"])
+
+    def test_networks_unknown(self):
+        self.assertEqual(self.networks("darwin", None), [])
+        self.assertEqual(self.networks("darwin", "en11"), [])
+        self.assertEqual(self.networks("linux", "eth0"), [])
+
+    def test_own_address(self):
+        self.assertTrue(odeconf.is_own_address("127.0.0.1"))
+        self.assertFalse(odeconf.is_own_address("192.0.2.1"))  # reserved for documentation
 
 
 class ToolTest(unittest.TestCase):
@@ -129,6 +162,50 @@ class ToolTest(unittest.TestCase):
         out, _ = run(node, "--restart")
         self.assertIn("it restarted", out)
         self.assertEqual((node.commands, node.ip), ([(b"ESZZ", ("2.0.0.1", 3330))], "2.0.0.1"))
+
+    def test_unusable_addresses_are_refused(self):
+        for ip in ("0.0.0.0", "0.1.2.3", "127.0.0.1", "224.0.0.1", "240.0.0.1", "255.255.255.255",
+                   "2.0.0.0", "2.255.255.255",  # network and broadcast address
+                   "2.0.0.10"):  # the computer itself
+            for extra in ([], ["--write"], ["--write", "--other-range"]):
+                with self.subTest(ip=ip, extra=extra):
+                    node = Node()
+                    out, code = run(node, "--set-ip", ip, *extra)
+                    self.assertIn("Nothing sent", str(code))
+                    self.assertEqual((node.commands, node.ip), ([], "2.0.0.1"))
+
+    def test_other_range_needs_the_extra_option(self):
+        for networks in ((NETWORK,), ()):  # () = the computer's range is unknown
+            with self.subTest(networks):
+                node = Node()
+                _, code = run(node, "--set-ip", "10.0.0.5", "--write", networks=networks)
+                self.assertIn("--other-range", str(code))
+                self.assertEqual(node.commands, [])
+                run(node, "--set-ip", "10.0.0.5", "--write", "--other-range", networks=networks)
+                self.assertEqual(node.ip, "10.0.0.5")
+
+    def test_other_range_needs_set_ip(self):
+        node = Node()
+        with contextlib.redirect_stderr(io.StringIO()):
+            _, code = run(node, "--restart", "--other-range")
+        self.assertEqual((node.commands, code), ([], 2))
+
+    def test_failed_settings_send_stops(self):
+        node = Node(unreachable=(b"ESCP",))
+        _, code = run(node, "--set-ip", "2.0.0.2", "--write")
+        self.assertIn("No route to host", str(code))
+        self.assertIn("before you try again", str(code))
+        self.assertEqual((node.commands, node.ip), ([], "2.0.0.1"))
+
+    def test_failed_restart_send_stops(self):
+        _, code = run(Node(unreachable=(b"ESZZ",)), "--restart")
+        self.assertIn("No route to host", str(code))
+
+    def test_failed_restart_after_settings_still_checks_the_address(self):
+        node = Node(self_restart=False, unreachable=(b"ESZZ",))
+        out, code = run(node, "--set-ip", "2.0.0.2", "--write")
+        self.assertIn("restart not sent (No route to host)", out)
+        self.assertIn("NOT changed", str(code))
 
     def test_unknown_setups_are_refused(self):
         for name, reply in {
