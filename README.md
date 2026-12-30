@@ -74,11 +74,13 @@ It asks for your password, because it adds a line to `/etc/hosts` and a broadcas
 route while NMU is open. Both are removed when NMU quits, so keep its window open
 until then.
 
-Observed on one Mac with macOS 26.7.3: with these two changes made by hand and NMU
-started from Terminal, NMU found the real node. The script itself has only been
-tested with stand-ins. Only the search was tried: **don't use Configure or Save** in
-NMU with a real node. NMU 1.85 couldn't change the address, and what its other
-settings do to the node is unknown.
+Observed on one Mac with macOS 26.7.3: started with this script, NMU's search was
+answered by the real node. The details are in
+[PROTOCOL.md](PROTOCOL.md#nmu-185-for-macos).
+
+**Don't use Configure or Save with a real node.** NMU 1.85 couldn't change the address,
+and what its other settings do to the node hasn't been tested. To change the address, use
+`odeconf.py`. With a simulated node, saving is harmless.
 
 ## Help wanted
 

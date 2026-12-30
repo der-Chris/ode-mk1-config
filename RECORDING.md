@@ -12,9 +12,12 @@ the table were made. The results are in [PROTOCOL.md](PROTOCOL.md). NMU for
 Windows also sends its commands to port 3330, which a real node obeys, so don't
 connect one to that PC while NMU is open.
 
-NMU 1.85 for macOS wasn't usable for this: on macOS 26.7 it reported "No Valid
-Ethernet Connection detected" and sent nothing. It had worked on the same Mac
-the day before; the reason is unknown.
+NMU 1.85 for macOS hasn't been recorded this way yet. On macOS 26.7.3 it sent nothing at
+first, but its search works when it is started with `startNMU.command`; see
+[PROTOCOL.md](PROTOCOL.md#nmu-185-for-macos). NMU and `fake_node.py` need the same
+ports, so the simulated node would have to run on the other computer. This setup is
+untested, and the steps below are for NMU on Windows. The real node has to stay
+unplugged here too.
 
 ## Prepare once
 

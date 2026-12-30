@@ -124,9 +124,43 @@ as a broadcast nor sent directly to the node.
   network port.
 - It could not change the address. It broadcast `ESCP` and, 0.4 seconds later,
   `ESZZ` to port 3333, where firmware 2.2 ignores them.
-- It also opens port 3330, but wasn't seen sending commands there.
-- On macOS 26.7 it later reported "No Valid Ethernet Connection detected" and sent
-  nothing, on the same Mac where it had worked the day before. Reason unknown.
+- It also opens port 3330 and tries to send there, but nothing gets out; see below.
+- Its search on port 3333 is `ESPP` with type `01`, sent four times about one second
+  apart. The node answered each one.
+
+On macOS 26.7.3 it stopped finding the node, on the same Mac where it had worked the
+day before. Two separate problems were observed:
+
+| Problem | What was observed | What helped |
+|---|---|---|
+| "No Valid Ethernet Connection detected", nothing sent | NMU looks up the Mac's own name. The first answer was 127.0.0.1 | A line in `/etc/hosts` that points the name to the network adapter's address |
+| "No Device Found" | NMU tried to send, but macOS stopped it with error 65, "No route to host". A Python search over the same route was answered | Starting NMU from Terminal instead of Finder |
+
+The broadcast route was set in both cases. With all three in place, NMU found the real
+node when set up by hand. Started with `startNMU.command`, it sent the same search and
+received the same amount of data.
+
+Assumed, not tested: error 65 comes from macOS' Local Network permission together with
+a content filter (Little Snitch 7 was active). A test meant to switch the permission off
+and on didn't help, but the logs don't confirm the switch. Unknown: why it worked the
+day before without these steps.
+
+### Why it can't send commands on port 3330
+
+Observed on macOS 26.7.3:
+
+- NMU allows broadcasts (`SO_BROADCAST`) on its port 3333 socket, but not on its port
+  3330 socket. `netstat -anv` shows this in the socket options.
+- Its broadcasts from port 3330 fail with error 13, "Permission denied". This affects
+  the search and an attempt to change the address.
+- That attempt failed. The real node kept its address and its network link didn't drop.
+
+Assumed from the number of bytes sent, not recorded: NMU tried to send `ESCP` from port
+3333 to 3333, and from port 3330 to both 3330 and 3333, then `ESZZ` from both ports. Only
+the packets from port 3333 got out, and firmware 2.2 ignores commands on that port.
+
+The missing option is in NMU itself, so no macOS setting is known to fix it. `odeconf.py`
+isn't affected: it sends commands straight to the node's address on port 3330.
 
 ## NMU 1.93 for Windows
 
