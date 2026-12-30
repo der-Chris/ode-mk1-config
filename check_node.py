@@ -12,30 +12,7 @@ import sys
 import time
 
 import odeconf
-
-ARTNET_PORT = 6454
-ARTPOLL = b"Art-Net\0" + bytes([0x00, 0x20, 0, 14, 0, 0])
-
-
-def text(raw):
-    """Text up to the first zero byte. What follows can be leftover memory."""
-    return ascii(raw.split(b"\0")[0].decode("latin-1"))
-
-
-def artnet_state(data):
-    """The settings in an ArtPollReply, or None if it's another packet."""
-    if data[:10] != b"Art-Net\0\x00\x21" or len(data) < 194:
-        return None
-    return [
-        "art-net firmware: " + data[16:18].hex(" "),
-        "art-net subnet bytes: " + data[18:20].hex(" "),
-        "art-net short name: " + text(data[26:44]),
-        "art-net long name: " + text(data[44:108]),
-        "art-net ports: " + data[172:174].hex(" "),
-        "art-net port types: " + data[174:178].hex(" "),
-        "art-net input universes: " + data[186:190].hex(" "),
-        "art-net output universes: " + data[190:194].hex(" "),
-    ]
+from artnet import ARTNET_PORT, ARTPOLL, artnet_state
 
 
 def search_state(ip, reply):
