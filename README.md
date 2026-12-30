@@ -27,8 +27,8 @@ is still to come.
 The current version has found the real node. Its restart and address change have
 only been tested against a simulated one.
 
-Tested on macOS with Python 3.14. It needs Python 3.8 or later. Linux and Windows
-are untested.
+Used with the real node on macOS with Python 3.14. It needs Python 3.8 or later.
+On Linux and Windows only the simulated tests have been run, not a real node.
 
 ## Usage
 
@@ -71,7 +71,8 @@ Please don't upload Enttec software or raw network recordings here.
 python3 -m unittest discover tests
 ```
 
-The tests use a simulated node and don't touch the network.
+The tests use a simulated node and don't touch the network. GitHub Actions runs
+them on Linux, macOS and Windows after every push.
 
 ## More
 
