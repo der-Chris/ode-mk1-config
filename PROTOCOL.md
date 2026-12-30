@@ -34,15 +34,27 @@ Only type `01` was answered. Types `00` and `02` got no reply.
 | 14 | 10 | Short name. The last byte was `80`, `a0` or `c0`, reason unknown | `Open DMX ` + `a0` |
 | 24 | 1 | Options; bit 0 means "configured" in the older document | `01` |
 | 25 | 2 | TOS and TTL according to the public document | `00 00` |
-| 27 | 17 | Device name | `Open DMX Ethernet` |
-| 44 | 39 | Settings, meaning unknown | `00 00 00 01 01`, 14x `00`, 16x `ff`, 4x `00` |
+| 27 | 18 | Device name, probably ended with a zero byte as in `ESCP` | `Open DMX Ethernet` + `00` |
+| 45 | 2 | Unknown | `00 00` |
+| 47 | 1 | Direction: `01` output, `02` input | `01` |
+| 48 | 1 | Protocol: `00` ESP, `01` Art-Net | `01` |
+| 49 | 1 | Subnet (first hex digit) and universe (second hex digit) | `00` |
+| 50 | 33 | Unknown | 13x `00`, 16x `ff`, 4x `00` |
 
 The reply doesn't contain the IP address. Take it from the sender address.
 
-After saving universe 1 to the simulated node, whose reply never changes, NMU for
-Windows reported that the node's universe was incorrect. So NMU seems to read the
-universe from this reply. Where it is stored hasn't been tested. Bytes 47 to 49
-(`01 01 00`) look like the last three bytes of `ESCP`, but that is only a guess.
+Observed: bytes 47 to 49 are how NMU for Windows reads this reply. A simulated node
+(`fake_node.py --reply`) sent changed bytes, and NMU's settings window showed:
+
+| Changed byte | NMU showed |
+|---|---|
+| 49 = `35` | Subnet 3, universe 5 |
+| 48 = `00` | ESP |
+| 47 = `02` | Input |
+| 45 = `3f` and 46 = `01` | No visible change |
+
+The real node's reply fits this: it was set to Art-Net, output, subnet 0 and
+universe 0. Assumed, not tested: a real node reports other settings the same way.
 
 ## Write settings: `ESCP`, 42 bytes
 
@@ -90,7 +102,8 @@ leftover memory from NMU. The packet stayed 42 bytes long.
 Assumed, not tested:
 
 - A real node accepts these values. None of the changed settings was sent to one.
-- Subnet and universe can be combined, so subnet 3 with universe 5 is `35`.
+- Subnet and universe can be combined, so subnet 3 with universe 5 is `35`. NMU
+  reads the reply that way, but such a save wasn't recorded.
 - The node ignores what follows the zero byte of a short name.
 
 Unknown: bytes 37 and 38. NMU 1.85 for macOS sent `00 01`, NMU for Windows `3f 00`,
@@ -139,7 +152,7 @@ known one in bytes 37 and 38. What that does to a real node is unknown.
 
 1. What do bytes 37 and 38 of `ESCP` mean?
 2. Does a real node accept the other settings and shorter names?
-3. What do bytes 44 to 82 of the reply mean, and where is the universe?
+3. What do bytes 45, 46 and 50 to 82 of the reply mean?
 4. Do other firmware versions behave the same way?
 5. Is the factory address 10.a.b.c made from the last three MAC bytes? The manual
    only says that it relates to the serial number.

@@ -212,6 +212,10 @@ class ToolTest(unittest.TestCase):
             "firmware": REPLY[:12] + b"\x15" + REPLY[13:],
             "type": REPLY[:10] + b"\x00\x11" + REPLY[12:],
             "settings": REPLY.replace(b"\0\0\0\1\1", b"\0\0\1\1\1"),
+            "direction": REPLY[:47] + b"\x02" + REPLY[48:],
+            "protocol": REPLY[:48] + b"\x00" + REPLY[49:],
+            "universe": REPLY[:49] + b"\x05" + REPLY[50:],
+            "subnet": REPLY[:49] + b"\x30" + REPLY[50:],
             "device name": REPLY.replace(b"Open DMX Ethernet", b"Other DMX Etherne"),
         }.items():
             with self.subTest(name):
