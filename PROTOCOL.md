@@ -39,6 +39,11 @@ Only type `01` was answered. Types `00` and `02` got no reply.
 
 The reply doesn't contain the IP address. Take it from the sender address.
 
+After saving universe 1 to the simulated node, whose reply never changes, NMU for
+Windows reported that the node's universe was incorrect. So NMU seems to read the
+universe from this reply. Where it is stored hasn't been tested. Bytes 47 to 49
+(`01 01 00`) look like the last three bytes of `ESCP`, but that is only a guess.
+
 ## Write settings: `ESCP`, 42 bytes
 
 Sent to the node's IP address on port **3330**.
@@ -51,14 +56,46 @@ Sent to the node's IP address on port **3330**.
 | 10 | 6 | MAC address of the node | `00 50 c2 00 00 01` |
 | 16 | 2 | Length of the rest | `00 18` = 24 |
 | 18 | 1 | Probably the option field | `01` |
-| 19 | 17 | Device name | `Open DMX Ethernet` |
-| 36 | 6 | Settings, see below | `00 00 01 01 01 00` |
+| 19 | 18 | Device name, ended with a zero byte | `Open DMX Ethernet` + `00` |
+| 37 | 2 | Unknown, see below | `00 01` |
+| 39 | 1 | Direction: `01` output, `02` input | `01` |
+| 40 | 1 | Protocol: `00` ESP, `01` Art-Net | `01` |
+| 41 | 1 | Subnet (first hex digit) and universe (second hex digit) | `00` |
+
+The example is the packet from NMU 1.85 for macOS. It is the only one that a real
+node is known to have accepted (sent to port 3330 by an earlier version of this
+tool).
 
 There was no reply. The node appears to load the settings and restart by itself:
 its network link dropped within three seconds.
 
-The six settings bytes were recorded with Art-Net, subnet 0, universe 0 and
-output mode. They probably hold those values, but only this combination is known.
+### How the settings were decoded
+
+Observed: NMU for Windows was recorded while it talked to a simulated node
+(`fake_node.py`), with one setting changed at a time. Bytes 36 to 41:
+
+| Setting in NMU | Bytes 36 to 41 |
+|---|---|
+| Art-Net, subnet 0, universe 0, output (recorded three times) | `00 3f 00 01 01 00` |
+| Universe 1 | `00 3f 00 01 01 01` |
+| Universe 5 | `00 3f 00 01 01 05` |
+| Subnet 3 | `00 3f 00 01 01 30` |
+| Protocol ESP | `00 3f 00 01 00 00` |
+| Input | `00 3f 00 02 01 00` |
+| Name `ODE` | `ef 3f 00 01 01 00` |
+
+With the name `ODE`, a zero byte followed it, and the rest up to byte 36 was
+leftover memory from NMU. The packet stayed 42 bytes long.
+
+Assumed, not tested:
+
+- A real node accepts these values. None of the changed settings was sent to one.
+- Subnet and universe can be combined, so subnet 3 with universe 5 is `35`.
+- The node ignores what follows the zero byte of a short name.
+
+Unknown: bytes 37 and 38. NMU 1.85 for macOS sent `00 01`, NMU for Windows `3f 00`,
+for the same settings. They might belong to the refresh rate, which NMU for
+Windows showed as "Max." but didn't let us change. That is only a guess.
 
 ## Restart: `ESZZ`, 10 bytes
 
@@ -72,7 +109,23 @@ as a broadcast nor sent directly to the node.
   network port.
 - It could not change the address. It broadcast `ESCP` and, 0.4 seconds later,
   `ESZZ` to port 3333, where firmware 2.2 ignores them.
-- It also opens port 3330. Whether other versions send commands there is unknown.
+- It also opens port 3330, but wasn't seen sending commands there.
+- On macOS 26.7 it later reported "No Valid Ethernet Connection detected" and sent
+  nothing, on the same Mac where it had worked the day before. Reason unknown.
+
+## NMU for Windows
+
+Observed with a simulated node only. The version wasn't noted.
+
+- It broadcasts its search to ports 3333 **and** 3330.
+- It broadcasts `ESCP` once to port 3330 and twice to port 3333.
+- When the IP address was changed, `ESZZ` followed 0.46 seconds later on both
+  ports. When it wasn't changed, no `ESZZ` was seen.
+
+Firmware 2.2 obeys commands sent directly to it on port 3330. Whether it also
+obeys broadcast ones there hasn't been tested, but this version of NMU can probably
+change a real node. With only a new IP address entered, its packet still differed from the
+known one in bytes 37 and 38. What that does to a real node is unknown.
 
 ## Art-Net
 
@@ -84,10 +137,9 @@ as a broadcast nor sent directly to the node.
 
 ## Open questions
 
-1. What do the six settings bytes mean? Recording NMU while it saves different
-   universes, protocols and directions should show this.
-2. How are shorter device names stored?
-3. What do bytes 44 to 82 of the reply mean?
+1. What do bytes 37 and 38 of `ESCP` mean?
+2. Does a real node accept the other settings and shorter names?
+3. What do bytes 44 to 82 of the reply mean, and where is the universe?
 4. Do other firmware versions behave the same way?
 5. Is the factory address 10.a.b.c made from the last three MAC bytes? The manual
    only says that it relates to the serial number.

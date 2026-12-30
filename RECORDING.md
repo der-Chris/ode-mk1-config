@@ -7,8 +7,10 @@ NMU runs on a Windows PC and talks to `fake_node.py`, a simulated node on a Mac.
 **The real node stays unplugged the whole time**, so nothing NMU sends can reach
 it, whichever port NMU uses.
 
-Not known yet: whether NMU for Windows accepts the simulated node, and whether it
-builds the packet like NMU 1.85 for macOS. The first recording shows both.
+This has worked: NMU for Windows listed the simulated node, and all recordings in
+the table were made. The results are in [PROTOCOL.md](PROTOCOL.md). NMU for
+Windows also sends its commands to port 3330, which a real node obeys, so don't
+connect one to that PC while NMU is open.
 
 NMU 1.85 for macOS wasn't usable for this: on macOS 26.7 it reported "No Valid
 Ethernet Connection detected" and sent nothing. It had worked on the same Mac
@@ -55,8 +57,9 @@ sudo tcpdump -i en11 -s 0 -U -w ~/ode-recordings/00-baseline.pcap 'udp port 3333
 
 - [ ] **2. Search again in NMU** and open the node's settings. All of them should be
       the original ones, because the simulated node never changes.
-- [ ] **3. Change only the one setting** from the table. If NMU asks for the IP
-      address, always use 2.0.0.2. Write down the setting's exact name and value.
+- [ ] **3. Change only the one setting** from the table. Leave the IP
+      address at 2.0.0.3: the simulated node can't move, so NMU would report an
+      error. Write down the setting's exact name and value.
 - [ ] **4. Save once** and wait 10 seconds. An error message is fine: the simulated
       node doesn't obey. Write it down.
 - [ ] **5. Look at the Mac.** A line with `ESCP` must have appeared. Copy it to your
@@ -69,7 +72,7 @@ Decline any firmware update, factory reset or recovery.
 
 | Done | File name | Change in NMU | NMU's name and value |
 |---|---|---|---|
-| [ ] | `00-baseline` | Nothing except the IP address 2.0.0.2 | |
+| [ ] | `00-baseline` | Nothing, only save | |
 | [ ] | `01-universe-1` | Universe 1 | |
 | [ ] | `02-universe-5` | Universe 5 | |
 | [ ] | `03-subnet-3` | Subnet 3 | |
@@ -78,12 +81,24 @@ Decline any firmware update, factory reset or recovery.
 | [ ] | `06-name-short` | Name `ODE` | |
 | [ ] | `07-baseline-again` | Same as `00-baseline` | |
 
-- **Stop after `00-baseline`** and look at the result. `same settings as the known
-  packet` means this NMU builds the packet as expected. `DIFFERENT` has to be
-  understood before the other recordings.
+- `DIFFERENT from the known packet` is normal with NMU for Windows, even without a
+  change: it sends `3f 00` in bytes 37 and 38 instead of `00 01`.
+- NMU reports an error after saving a change, because the simulated node still has
+  its old settings.
 - Universe 1 and 5 together show whether the number is stored directly. The
   different value for the subnet makes the two easy to tell apart.
 - Skip what NMU doesn't offer, and note that.
+
+## Compare the recordings
+
+The first file is the baseline. For the others, only the differences are shown.
+
+```bash
+python3 parse_recording.py ~/ode-recordings/00-baseline.pcap ~/ode-recordings/01-universe-1.pcap
+```
+
+Short names are followed by leftover memory of the PC. The parser doesn't show it,
+but it is in the recordings, which is another reason not to share them.
 
 ## Afterwards
 
