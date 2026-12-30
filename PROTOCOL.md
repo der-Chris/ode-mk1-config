@@ -128,9 +128,10 @@ as a broadcast nor sent directly to the node.
 - On macOS 26.7 it later reported "No Valid Ethernet Connection detected" and sent
   nothing, on the same Mac where it had worked the day before. Reason unknown.
 
-## NMU for Windows
+## NMU 1.93 for Windows
 
-Observed with a simulated node only. The version wasn't noted.
+Observed with a simulated node only. "NMU for Windows" means this version everywhere
+in this document. Other versions may behave differently.
 
 - It broadcasts its search to ports 3333 **and** 3330.
 - It broadcasts `ESCP` once to port 3330 and twice to port 3333.

@@ -7,7 +7,7 @@ NMU runs on a Windows PC and talks to `fake_node.py`, a simulated node on a Mac.
 **The real node stays unplugged the whole time**, so nothing NMU sends can reach
 it, whichever port NMU uses.
 
-This has worked: NMU for Windows listed the simulated node, and all recordings in
+This has worked: NMU 1.93 for Windows listed the simulated node, and all recordings in
 the table were made. The results are in [PROTOCOL.md](PROTOCOL.md). NMU for
 Windows also sends its commands to port 3330, which a real node obeys, so don't
 connect one to that PC while NMU is open.
