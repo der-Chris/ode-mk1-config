@@ -3,9 +3,12 @@
 
   python3 fake_node.py --interface en11
   python3 fake_node.py --interface en11 --reply 49=35   change byte 49 of the reply
+  python3 fake_node.py --interface en11 --obey          also store settings and restart
 
 Answers the search (ESPP) with the reply of the known setup and a made-up MAC
-address. Everything else is only shown: it never obeys or sends a command.
+address. Everything else is only shown, unless --obey is given. Then it behaves
+like the model in ode_model.py, which is partly assumed. The settings are lost
+when it stops. It never sends a command.
 Unplug the real node first. This won't start if a real node answers.
 """
 import argparse
@@ -15,11 +18,11 @@ import select
 import sys
 import time
 
+import artnet
 import odeconf
+from ode_model import MAC, Ode
 
-MAC = bytes.fromhex("0050c2000001")  # made up
-REPLY = (b"ESPR" + MAC + odeconf.KNOWN_TYPE + bytes([odeconf.KNOWN_FIRMWARE, 0])
-         + b"Open DMX \xa0" + b"\x01\x00\x00" + odeconf.KNOWN_REPLY)
+REPLY = Ode("0.0.0.0").search_reply()  # the known setup
 
 
 def reply_byte(text):
@@ -63,34 +66,71 @@ def handle(sock, port, node_reply=REPLY):
         sock.sendto(reply, (addr[0], odeconf.COMMAND_PORT))
 
 
+def handle_obeying(sock, port, ode, pollers):
+    """Like handle(), but the node obeys. pollers: who has sent an ArtPoll so far."""
+    data, addr = sock.recvfrom(2048)
+    reply, reply_port, note = ode.receive(data, port, time.monotonic())
+    if artnet.is_poll(data):  # lighting software repeats it every few seconds
+        text = None if addr[0] in pollers else "ArtPoll, shown only once"
+        pollers.add(addr[0])
+    else:
+        text = describe(data)
+    if text:
+        print(f"{time.strftime('%H:%M:%S')} from {addr[0]} to port {port}: {text}", flush=True)
+        if note:
+            print(f"    {note}", flush=True)
+    if reply:
+        sock.sendto(reply, (addr[0], reply_port))
+
+
+def own_ip(interface):
+    networks = odeconf.local_networks(interface)
+    if not networks:
+        sys.exit(f"{interface} has no IPv4 address.")
+    return str(networks[0].ip)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="Simulated ODE Mk1 that shows what NMU sends")
     p.add_argument("--interface", metavar="NAME", required=True,
                    help="network port that leads to the computer with NMU, e.g. en11")
     p.add_argument("--reply", metavar="OFFSET=HEX", type=reply_byte, action="append", default=[],
                    help="change one byte of the reply, to see how NMU shows it; can be repeated")
+    p.add_argument("--obey", action="store_true",
+                   help="store settings and restart like a real node, and answer ArtPoll")
     a = p.parse_args(argv)
+    if a.obey and a.reply:
+        p.error("use either --obey or --reply")
     reply = changed_reply(a.reply)
     if sys.platform != "darwin":
         sys.exit("This only works on macOS: elsewhere it can't be limited to one network port.")
-    ports = (odeconf.POLL_PORT, odeconf.COMMAND_PORT)
+    ode = Ode(own_ip(a.interface), can_move=False) if a.obey else None
+    ports = [odeconf.POLL_PORT, odeconf.COMMAND_PORT] + [artnet.ARTNET_PORT] * a.obey
     try:
         socks = {odeconf.open_socket(port, a.interface): port for port in ports}
     except OSError as e:
-        sys.exit(f"Can't open UDP port 3330/3333 on {a.interface} ({e.strerror}).")
+        sys.exit(f"Can't open UDP port {'/'.join(map(str, ports))} on {a.interface} ({e.strerror}).\n"
+                 "Quit NMU and lighting software on this computer.")
     try:
-        found = odeconf.discover(*socks)
+        found = odeconf.discover(*list(socks)[:2])
     except OSError as e:
         sys.exit(f"Can't use {a.interface} ({e.strerror}). Is the cable connected?")
     if found:
         sys.exit("A real node answered. Unplug it first, so that NMU can't change it.")
     print("No real node found. Simulated node is ready, stop it with Ctrl-C.")
-    print("reply bytes 45 to 49:", reply[45:50].hex(" "), flush=True)
+    if ode:
+        print(f"It obeys commands on port {odeconf.COMMAND_PORT}. Now: {ode.summary()}", flush=True)
+    else:
+        print("reply bytes 45 to 49:", reply[45:50].hex(" "), flush=True)
+    pollers = set()
     try:
         while True:
             for s in select.select(list(socks), [], [])[0]:
                 try:
-                    handle(s, socks[s], reply)
+                    if ode:
+                        handle_obeying(s, socks[s], ode, pollers)
+                    else:
+                        handle(s, socks[s], reply)
                 except OSError as e:
                     print(f"network error: {e.strerror}", flush=True)
     except KeyboardInterrupt:
