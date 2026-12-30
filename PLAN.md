@@ -97,23 +97,23 @@ The real node stays unplugged in both.
 
 ## Limits
 
-- **IP address:** a program can't move its computer to another address. The virtual
-  ODE shows the requested address and keeps its own, so NMU will still report an
-  error there. The address change is covered by the automated tests.
+- **IP address:** a program can't move its computer to another address. On macOS the
+  virtual ODE answers from the new address once the computer has it as an extra
+  address, and says how to add it. On Windows and Linux it keeps the computer's
+  address, so NMU reports an error there.
 - **Same computer:** the virtual ODE, `odeconf.py` and NMU need the same ports, and
   so probably do the virtual ODE and Lightkey. They have to run on two computers.
 - **Not included:** DMX over ESP (`--dmx` says so if the node is set to ESP), DMX
   input, merging two senders, and what a real node outputs when the signal stops.
-- **Settings are kept in memory** and are back to the known setup after a restart of
-  the program.
+- **Settings are kept in a file**, `fake_node_state.json`, which stays out of Git.
+  `--reset` goes back to the known setup.
 
 ## Decisions needed
 
-1. Is it all right that settings aren't kept when the program ends? A file could be
-   added later. *Suggested: yes.*
+1. Settings, including the address, survive when the program ends. *Decided.*
 2. Should DMX values be shown as 0 to 255 or as percent? *Suggested: 0 to 255, as
    the node receives them.*
-3. Build both parts at once, or try part A with NMU before starting part B?
-   *Suggested: part A first, because NMU may show that an assumption is wrong.*
+3. Part A is tried with NMU before part B is built, because NMU may show that an
+   assumption is wrong. *Decided.*
 
 After this, task 6 (other settings in `odeconf.py`) gets its own proposal and branch.

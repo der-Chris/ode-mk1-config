@@ -85,6 +85,27 @@ class ModelTest(unittest.TestCase):
         ode.receive(b"ESZZ" + MAC, 3330, 0)
         self.assertEqual(self.search(SILENCE)[49], 5)
 
+    def test_settings_survive_without_power(self):
+        self.ode.receive(config("3f 00 02 00 35", name=b"ODE" + bytes(15), ip=(2, 0, 0, 5)), 3330, 0)
+        new = Ode("2.0.0.3")
+        new.load(self.ode.settings())
+        self.assertEqual((new.ip, new.search_reply()), ("2.0.0.5", self.ode.search_reply()))
+        fixed = Ode("2.0.0.3", can_move=False)
+        fixed.load(self.ode.settings())
+        self.assertEqual((fixed.ip, fixed.universe), ("2.0.0.3", 5))
+
+    def test_damaged_settings_are_refused(self):
+        good = self.ode.settings()
+        for change in ({"universe": 16}, {"subnet": -1}, {"direction": 3}, {"protocol": "1"},
+                       {"universe": True}, {"ip": "2.0.0"}, {"name": "x" * 18}, {"name": "a\0b"},
+                       {"name": "\u20ac"}, {"name": None}):
+            with self.subTest(change), self.assertRaises(ValueError):
+                self.ode.load({**good, **change})
+        for other in ({}, [], None, "text"):
+            with self.subTest(other), self.assertRaises(ValueError):
+                self.ode.load(other)
+        self.assertEqual(self.ode.settings(), good)
+
     def test_artpoll_shows_the_settings(self):
         self.ode.receive(config("3f 00 02 01 35", name=b"ODE" + bytes(15)), 3330, 0)
         reply, port, _ = self.ode.receive(artnet.ARTPOLL, 6454, SILENCE)

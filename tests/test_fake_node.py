@@ -2,9 +2,11 @@
 import argparse
 import contextlib
 import io
+import os
 import pathlib
 import socket
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -40,9 +42,12 @@ def handle(data, port=3333):
 
 def start(platform="darwin", found=None, args=(), interface="en11"):
     opened = []
+    if "--obey" in args and "--state" not in args:
+        with tempfile.TemporaryDirectory() as d:
+            return start(platform, found, [*args, "--state", os.path.join(d, "state.json")], interface)
     with mock.patch.object(fake_node.sys, "platform", platform), \
             mock.patch.multiple(fake_node, own_ip=mock.Mock(side_effect=[OWN_IP]),
-                                open_socket=lambda *a: opened.append(a) or object()), \
+                                open_socket=lambda *a: opened.append(a) or mock.Mock()), \
             mock.patch.object(odeconf, "discover", lambda *a: found or {}), \
             mock.patch.object(fake_node.select, "select", side_effect=KeyboardInterrupt), \
             contextlib.redirect_stdout(io.StringIO()) as out:
@@ -50,7 +55,8 @@ def start(platform="darwin", found=None, args=(), interface="en11"):
             fake_node.main(["--interface", interface, *args])
         except SystemExit as e:
             return out.getvalue(), str(e.code)
-    start.ports = [port for port, _ in opened]
+    start.ports = [a[0] for a in opened if len(a) == 2]
+    start.answers = [(a[0], a[2]) for a in opened if len(a) == 3]
     return out.getvalue(), None
 
 
@@ -126,6 +132,31 @@ class FakeNodeTest(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(start(args=["--obey", "--reply", "49=35"])[1], "2")
 
+    def test_settings_are_remembered(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "state.json")
+            args = ["--obey", "--state", path]
+            start(args=args)
+            ode = Ode("2.0.0.5")
+            ode.universe = 5
+            fake_node.save_state(path, ode)
+            self.assertIn("universe 5", start(args=args)[0])
+            self.assertEqual(start.answers, [(3330, "2.0.0.5"), (6454, "2.0.0.5")])
+            self.assertIn("universe 0", start(args=[*args, "--reset"])[0])
+            self.assertEqual(start.answers, [(3330, "2.0.0.3"), (6454, "2.0.0.3")])
+            self.assertIn("universe 0", start(args=args)[0])
+            self.assertEqual(os.listdir(d), ["state.json"])
+
+    def test_damaged_file_is_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "state.json")
+            for text in ("", "{", "{}", "[1]", "\x00"):
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+                self.assertIn("--reset", start(args=["--obey", "--state", path])[1])
+                with open(path, encoding="utf-8") as f:
+                    self.assertEqual(f.read(), text)
+
     def test_other_systems(self):
         self.assertIn("ready", start("linux", interface="eth0")[0])
         self.assertIn("ready", start("win32", interface="2.0.0.3")[0])
@@ -152,6 +183,12 @@ class OpenSocketTest(unittest.TestCase):
                 return s.return_value, True
             return s.return_value, False
 
+    def test_macos_binds_to_the_interface_first(self):
+        with mock.patch.object(fake_node.socket, "if_nametoindex", lambda name: 7, create=True):
+            s, _ = self.calls("darwin", "en11")
+        self.assertEqual(s.setsockopt.call_args[0], (socket.IPPROTO_IP, 25, 7))
+        self.assertEqual([c[0] for c in s.method_calls], ["setsockopt"] * 3 + ["bind"])
+
     def test_windows_binds_to_the_address(self):
         s, _ = self.calls("win32", "2.0.0.3")
         s.bind.assert_called_once_with(("2.0.0.3", 3333))
@@ -167,6 +204,48 @@ class OpenSocketTest(unittest.TestCase):
         self.assertTrue(failed)
         s.bind.assert_not_called()
         s.close.assert_called_once_with()
+
+
+class AddressTest(unittest.TestCase):
+    def setUp(self):
+        self.mine, self.address = {"2.0.0.3"}, fake_node.Address("en11")
+
+    def update(self, ip):
+        def open_socket(port, interface, address):
+            if address not in self.mine:
+                raise OSError(49, "Can't assign requested address")
+            return mock.Mock()
+
+        out = io.StringIO()
+        with mock.patch.object(fake_node, "open_socket", open_socket), contextlib.redirect_stdout(out):
+            self.address.update(ip)
+        return out.getvalue()
+
+    def test_moves_once_the_computer_has_the_address(self):
+        self.assertIn("answers from 2.0.0.3", self.update("2.0.0.3"))
+        old = list(self.address.socks.values())
+        self.assertEqual(self.update("2.0.0.3"), "")
+        self.assertIn("sudo ifconfig en11 alias 2.0.0.5 255.255.255.255", self.update("2.0.0.5"))
+        for s in old:
+            s.close.assert_called_once_with()
+        self.assertEqual((self.update("2.0.0.5"), self.address.socks), ("", {}))
+        self.mine.add("2.0.0.5")
+        self.assertIn("answers from 2.0.0.5", self.update("2.0.0.5"))
+        self.assertEqual(sorted(self.address.socks), [3330, 6454])
+
+    def test_never_answers_from_an_unusable_address(self):
+        for ip in ("0.0.0.0", "127.0.0.1", "224.0.0.1", "255.255.255.255"):
+            self.mine.add(ip)
+            self.assertNotIn("answers from", self.update(ip))
+            self.assertEqual(self.address.socks, {})
+
+    def test_replies_come_from_the_nodes_address(self):
+        for socks in ({}, {3330: mock.Mock()}):
+            self.address.socks, s = socks, Socket(b"ESPP\x01")
+            with contextlib.redirect_stdout(io.StringIO()):
+                fake_node.handle_obeying(s, 3333, Ode("2.0.0.5"), set(), self.address)
+            self.assertEqual(s.sent, [])
+        socks[3330].sendto.assert_called_once_with(Ode("2.0.0.5").search_reply(), ("2.0.0.10", 3330))
 
 
 class ObeyTest(unittest.TestCase):

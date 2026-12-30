@@ -12,3 +12,5 @@ __pycache__/
 *.msi
 *.zip
 *.app/
+# Settings of the simulated node
+fake_node_state.json*

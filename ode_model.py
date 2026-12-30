@@ -25,6 +25,28 @@ class Ode:
         self.silent_until = 0
         self.restarts = 0
 
+    def settings(self):
+        """What a real node remembers without power."""
+        return {"ip": self.ip, "name": self.name.decode("latin-1"), "direction": self.direction,
+                "protocol": self.protocol, "subnet": self.subnet, "universe": self.universe}
+
+    def load(self, settings):
+        """Take over saved settings. Raises ValueError if they aren't complete and valid."""
+        try:
+            name = settings["name"].encode("latin-1")
+            ip = str(ipaddress.IPv4Address(settings["ip"]))
+            numbers = [settings[k] for k in ("direction", "protocol", "subnet", "universe")]
+        except (KeyError, TypeError, AttributeError, ValueError) as e:
+            raise ValueError(f"wrong or missing value ({e})") from None
+        allowed = (OUTPUT, INPUT), (ESP, ARTNET), range(16), range(16)
+        if (len(name) > 17 or b"\0" in name
+                or not all(type(n) is int and n in a for n, a in zip(numbers, allowed))):
+            raise ValueError("a value isn't allowed")
+        self.name = name
+        self.direction, self.protocol, self.subnet, self.universe = numbers
+        if self.can_move:
+            self.ip = ip
+
     def search_reply(self):
         return (b"ESPR" + MAC + odeconf.KNOWN_TYPE + bytes([odeconf.KNOWN_FIRMWARE, 0])
                 + b"Open DMX \xa0"  # assumed: doesn't follow the device name
