@@ -2,8 +2,8 @@
 import argparse
 import contextlib
 import io
-import ipaddress
 import pathlib
+import socket
 import sys
 import unittest
 from unittest import mock
@@ -15,6 +15,9 @@ import odeconf  # noqa: E402
 from ode_model import SILENCE, Ode  # noqa: E402
 
 CONFIG = odeconf.config_packet(b"\x00\x0b", "2.0.0.2", fake_node.MAC)
+
+
+OWN_IP = "2.0.0.3"
 
 
 class Socket:
@@ -35,16 +38,16 @@ def handle(data, port=3333):
     return s.sent, out.getvalue()
 
 
-def start(platform="darwin", found=None, args=()):
+def start(platform="darwin", found=None, args=(), interface="en11"):
     opened = []
     with mock.patch.object(fake_node.sys, "platform", platform), \
-            mock.patch.multiple(odeconf, open_socket=lambda *a: opened.append(a) or object(),
-                                local_networks=lambda i: [ipaddress.IPv4Interface("2.0.0.3/8")],
-                                discover=lambda *a: found or {}), \
+            mock.patch.multiple(fake_node, own_ip=mock.Mock(side_effect=[OWN_IP]),
+                                open_socket=lambda *a: opened.append(a) or object()), \
+            mock.patch.object(odeconf, "discover", lambda *a: found or {}), \
             mock.patch.object(fake_node.select, "select", side_effect=KeyboardInterrupt), \
             contextlib.redirect_stdout(io.StringIO()) as out:
         try:
-            fake_node.main(["--interface", "en11", *args])
+            fake_node.main(["--interface", interface, *args])
         except SystemExit as e:
             return out.getvalue(), str(e.code)
     start.ports = [port for port, _ in opened]
@@ -115,12 +118,55 @@ class FakeNodeTest(unittest.TestCase):
     def test_obey_beside_a_real_node(self):
         self.assertIn("Unplug it", start(found={b"mac": ("2.0.0.2", b"")}, args=["--obey"])[1])
 
+    def test_obey_without_a_cable(self):
+        with mock.patch.object(sys.modules[__name__], "OWN_IP", OSError(51, "Network is unreachable")):
+            self.assertIn("Is the cable connected?", start(args=["--obey"])[1])
+
     def test_obey_and_reply_exclude_each_other(self):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(start(args=["--obey", "--reply", "49=35"])[1], "2")
 
-    def test_needs_macos(self):
-        self.assertIn("only works on macOS", start(platform="linux")[1])
+    def test_other_systems(self):
+        self.assertIn("ready", start("linux", interface="eth0")[0])
+        self.assertIn("ready", start("win32", interface="2.0.0.3")[0])
+        self.assertIn("works only on", start("freebsd14")[1])
+
+    def test_never_listens_on_all_network_ports(self):
+        for platform, interface in (("darwin", ""), ("linux", ""), ("win32", ""), ("win32", "0.0.0.0"),
+                                    ("win32", "Ethernet")):
+            with self.subTest(platform=platform, interface=interface):
+                out, code = start(platform, interface=interface)
+                self.assertNotIn("ready", out)
+                self.assertTrue(code)
+
+
+class OpenSocketTest(unittest.TestCase):
+    def calls(self, platform, interface, error=None):
+        with mock.patch.object(fake_node.sys, "platform", platform), \
+                mock.patch.object(fake_node.socket, "SO_BINDTODEVICE", 25, create=True), \
+                mock.patch.object(fake_node.socket, "socket") as s:
+            s.return_value.setsockopt.side_effect = error
+            try:
+                fake_node.open_socket(3333, interface)
+            except OSError:
+                return s.return_value, True
+            return s.return_value, False
+
+    def test_windows_binds_to_the_address(self):
+        s, _ = self.calls("win32", "2.0.0.3")
+        s.bind.assert_called_once_with(("2.0.0.3", 3333))
+
+    def test_linux_binds_to_the_device_first(self):
+        s, _ = self.calls("linux", "eth0")
+        names = [c[0] for c in s.method_calls]
+        self.assertEqual(s.setsockopt.call_args[0], (socket.SOL_SOCKET, 25, b"eth0"))
+        self.assertEqual(names, ["setsockopt", "setsockopt", "bind"])
+
+    def test_not_bound_if_it_cannot_be_limited(self):
+        s, failed = self.calls("linux", "eth0", PermissionError(1, "Operation not permitted"))
+        self.assertTrue(failed)
+        s.bind.assert_not_called()
+        s.close.assert_called_once_with()
 
 
 class ObeyTest(unittest.TestCase):

@@ -15,6 +15,7 @@ import argparse
 import ipaddress
 import re
 import select
+import socket
 import sys
 import time
 
@@ -83,17 +84,56 @@ def handle_obeying(sock, port, ode, pollers):
         sock.sendto(reply, (addr[0], reply_port))
 
 
+def check_interface(interface):
+    """Refuse everything that could make it listen on all network ports."""
+    if sys.platform not in ("darwin", "win32", "linux"):
+        sys.exit("This works only on macOS, Windows and Linux.")
+    if not interface:
+        sys.exit("--interface is empty.")
+    if sys.platform == "win32":
+        try:
+            if ipaddress.IPv4Address(interface).is_unspecified:
+                raise ValueError
+        except ValueError:
+            sys.exit("On Windows, give the IP address of this computer's network port,\n"
+                     "for example --interface 2.0.0.3")
+
+
+def open_socket(port, interface):
+    """Open a UDP port on one network port only."""
+    if sys.platform == "darwin":
+        return odeconf.open_socket(port, interface)
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        if sys.platform == "win32":  # also gets the broadcasts of that network port
+            s.bind((interface, port))
+        else:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface.encode())
+            s.bind(("", port))
+    except OSError:
+        s.close()
+        raise
+    return s
+
+
 def own_ip(interface):
-    networks = odeconf.local_networks(interface)
-    if not networks:
-        sys.exit(f"{interface} has no IPv4 address.")
-    return str(networks[0].ip)
+    """This computer's address on the network port. Sends nothing."""
+    if sys.platform == "win32":
+        return interface
+    s = open_socket(0, interface)
+    try:
+        s.connect((odeconf.BROADCAST, 9))  # only selects the address, UDP sends nothing yet
+        return s.getsockname()[0]
+    finally:
+        s.close()
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(description="Simulated ODE Mk1 that shows what NMU sends")
     p.add_argument("--interface", metavar="NAME", required=True,
-                   help="network port that leads to the computer with NMU, e.g. en11")
+                   help="network port that leads to the computer with NMU, e.g. en11; "
+                        "on Windows its IP address")
     p.add_argument("--reply", metavar="OFFSET=HEX", type=reply_byte, action="append", default=[],
                    help="change one byte of the reply, to see how NMU shows it; can be repeated")
     p.add_argument("--obey", action="store_true",
@@ -102,16 +142,15 @@ def main(argv=None):
     if a.obey and a.reply:
         p.error("use either --obey or --reply")
     reply = changed_reply(a.reply)
-    if sys.platform != "darwin":
-        sys.exit("This only works on macOS: elsewhere it can't be limited to one network port.")
-    ode = Ode(own_ip(a.interface), can_move=False) if a.obey else None
+    check_interface(a.interface)
     ports = [odeconf.POLL_PORT, odeconf.COMMAND_PORT] + [artnet.ARTNET_PORT] * a.obey
     try:
-        socks = {odeconf.open_socket(port, a.interface): port for port in ports}
+        socks = {open_socket(port, a.interface): port for port in ports}
     except OSError as e:
         sys.exit(f"Can't open UDP port {'/'.join(map(str, ports))} on {a.interface} ({e.strerror}).\n"
                  "Quit NMU and lighting software on this computer.")
     try:
+        ode = Ode(own_ip(a.interface), can_move=False) if a.obey else None
         found = odeconf.discover(*list(socks)[:2])
     except OSError as e:
         sys.exit(f"Can't use {a.interface} ({e.strerror}). Is the cable connected?")
@@ -125,12 +164,15 @@ def main(argv=None):
     pollers = set()
     try:
         while True:
-            for s in select.select(list(socks), [], [])[0]:
+            # the time limit lets Ctrl-C through on Windows
+            for s in select.select(list(socks), [], [], 0.5)[0]:
                 try:
                     if ode:
                         handle_obeying(s, socks[s], ode, pollers)
                     else:
                         handle(s, socks[s], reply)
+                except ConnectionResetError:
+                    pass  # Windows: an earlier answer reached a closed port
                 except OSError as e:
                     print(f"network error: {e.strerror}", flush=True)
     except KeyboardInterrupt:

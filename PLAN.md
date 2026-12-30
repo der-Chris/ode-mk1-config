@@ -1,6 +1,7 @@
 # Plan: virtual ODE and DMX viewer
 
-Nothing here is built yet. This file is removed before the branch is merged.
+Part A is built, but its tests by hand are still to come. Part B isn't built yet.
+This file is removed before the branch is merged.
 
 **Part A, virtual ODE:** a simulated node that obeys commands, so that new settings
 can be tried from start to finish without the real node.
