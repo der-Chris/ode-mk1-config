@@ -52,6 +52,7 @@ Observed: bytes 47 to 49 are how NMU for Windows reads this reply. A simulated n
 | 48 = `00` | ESP |
 | 47 = `02` | Input |
 | 45 = `3f` and 46 = `01` | No visible change |
+| 45 = `01` and 46 = `3f` | No visible change, refresh rate still "Max." |
 
 The real node's reply fits this: it was set to Art-Net, output, subnet 0 and
 universe 0. Assumed, not tested: a real node reports other settings the same way.
@@ -108,7 +109,8 @@ Assumed, not tested:
 
 Unknown: bytes 37 and 38. NMU 1.85 for macOS sent `00 01`, NMU for Windows `3f 00`,
 for the same settings. They might belong to the refresh rate, which NMU for
-Windows showed as "Max." but didn't let us change. That is only a guess.
+Windows showed as "Max." but didn't let us change. That is only a guess: changing bytes 45
+and 46 of the reply, which come before the direction there too, had no effect on it.
 
 ## Restart: `ESZZ`, 10 bytes
 
