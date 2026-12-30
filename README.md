@@ -56,6 +56,30 @@ doesn't check whether another device already uses the address.
 Leave power and network connected until it's finished, then write the new address
 on the device. There is no display to read it from.
 
+## NMU 1.85 on macOS
+
+You don't need NMU to change the IP address. If you want to use it anyway,
+`startNMU.command` can help when it reports "No Valid Ethernet Connection detected"
+or finds no device.
+
+**NMU isn't included.** It is Enttec's software, so install version 1.85 yourself, in
+`/Applications`. Connect the node, give the network adapter a fixed 2.x address, then
+double-click `startNMU.command`, or run it in the Terminal app:
+
+```bash
+./startNMU.command
+```
+
+It asks for your password, because it adds a line to `/etc/hosts` and a broadcast
+route while NMU is open. Both are removed when NMU quits, so keep its window open
+until then.
+
+Observed on one Mac with macOS 26.7.3: with these two changes made by hand and NMU
+started from Terminal, NMU found the real node. The script itself has only been
+tested with stand-ins. Only the search was tried: **don't use Configure or Save** in
+NMU with a real node. NMU 1.85 couldn't change the address, and what its other
+settings do to the node is unknown.
+
 ## Help wanted
 
 If you own an ODE Mk1, please open an issue with the output of
