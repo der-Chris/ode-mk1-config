@@ -1,4 +1,5 @@
 """Tests for the simulated node. Run with: python3 -m unittest discover tests"""
+import argparse
 import contextlib
 import io
 import pathlib
@@ -31,14 +32,14 @@ def handle(data, port=3333):
     return s.sent, out.getvalue()
 
 
-def start(platform="darwin", found=None):
+def start(platform="darwin", found=None, args=()):
     with mock.patch.object(fake_node.sys, "platform", platform), \
             mock.patch.multiple(odeconf, open_socket=lambda *a: object(),
                                 discover=lambda *a: found or {}), \
             mock.patch.object(fake_node.select, "select", side_effect=KeyboardInterrupt), \
             contextlib.redirect_stdout(io.StringIO()) as out:
         try:
-            fake_node.main(["--interface", "en11"])
+            fake_node.main(["--interface", "en11", *args])
         except SystemExit as e:
             return out.getvalue(), str(e.code)
     return out.getvalue(), None
@@ -80,6 +81,24 @@ class FakeNodeTest(unittest.TestCase):
         out, code = start()
         self.assertIn("ready", out)
         self.assertIsNone(code)
+
+    def test_changed_reply(self):
+        reply = fake_node.changed_reply([fake_node.reply_byte("49=35"), fake_node.reply_byte("48=00")])
+        self.assertEqual(reply[45:50].hex(" "), "00 00 01 00 35")
+        self.assertEqual((reply[:45], reply[50:]), (fake_node.REPLY[:45], fake_node.REPLY[50:]))
+        s = Socket(b"ESPP\x01")
+        with contextlib.redirect_stdout(io.StringIO()):
+            fake_node.handle(s, 3333, reply)
+        self.assertEqual(s.sent, [(reply, ("2.0.0.10", 3330))])
+
+    def test_reply_option(self):
+        self.assertIn("45 to 49: 00 00 01 01 00", start()[0])
+        self.assertIn("45 to 49: 00 00 02 01 35", start(args=["--reply", "47=02", "--reply", "49=35"])[0])
+
+    def test_other_reply_bytes_are_refused(self):
+        for text in ("44=00", "4=01", "83=00", "49", "49=5", "49=0x5", "49=123", "-49=00", ""):
+            with self.subTest(text), self.assertRaises(argparse.ArgumentTypeError):
+                fake_node.reply_byte(text)
 
     def test_needs_macos(self):
         self.assertIn("only works on macOS", start(platform="linux")[1])
