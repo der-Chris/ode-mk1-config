@@ -31,7 +31,7 @@ Only type `01` was answered. Types `00` and `02` got no reply.
 | 10 | 2 | Device type | `00 0b` |
 | 12 | 1 | Firmware version x 10 | `16` = 22 = 2.2 |
 | 13 | 1 | Switch settings | `00` |
-| 14 | 10 | Short name. The last byte was `a0` or `c0`, reason unknown | `Open DMX ` + `a0` |
+| 14 | 10 | Short name. The last byte was `80`, `a0` or `c0`, reason unknown | `Open DMX ` + `a0` |
 | 24 | 1 | Options; bit 0 means "configured" in the older document | `01` |
 | 25 | 2 | TOS and TTL according to the public document | `00 00` |
 | 27 | 17 | Device name | `Open DMX Ethernet` |

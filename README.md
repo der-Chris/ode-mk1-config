@@ -14,14 +14,18 @@ that finds the node and sets a new address.
 | What | State |
 |---|---|
 | Find the node | Works |
-| Restart the node | Works |
-| Change the IP address | Works; the new address survives a power cycle |
+| Restart the node | Worked with an earlier version |
+| Change the IP address | Worked with an earlier version; the new address survived a power cycle |
 | Change universe, protocol, direction or name | Not supported yet |
 
 Tested on **one device**: ODE Mk1 (Rev. B), firmware 2.2, set to Art-Net output,
-subnet 0, universe 0, with the default device name. The tool refuses to write to
-anything else. After the change the node reports the same output and universe as
-before; a test with a real lamp is still to come.
+subnet 0, universe 0, with the default device name. The tool refuses to change
+the address of anything else, but `--restart` doesn't check this. After the change
+the node reports the same output and universe as before; a test with a real lamp
+is still to come.
+
+The current version has found the real node. Its restart and address change have
+only been tested against a simulated one.
 
 Tested on macOS with Python 3.14. It needs Python 3.8 or later. Linux and Windows
 are untested.
