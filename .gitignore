@@ -8,3 +8,7 @@ __pycache__/
 *.mpkg/
 *.pkg
 *.exe
+*.dmg
+*.msi
+*.zip
+*.app/

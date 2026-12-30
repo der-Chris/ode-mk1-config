@@ -77,4 +77,5 @@ them on Linux, macOS and Windows after every push.
 ## More
 
 - [PROTOCOL.md](PROTOCOL.md): packet formats, open questions and sources
+- [RECORDING.md](RECORDING.md): checklist for recording what NMU sends
 - [LICENSE](LICENSE): MIT
