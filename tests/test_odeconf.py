@@ -1,14 +1,16 @@
-"""Tests against a simulated node. Run with: python3 -m unittest discover tests"""
+"""Tests against the model of the node. Run with: python3 -m unittest discover tests"""
 import contextlib
 import ipaddress
 import io
 import pathlib
+import re
 import sys
 import unittest
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import odeconf  # noqa: E402
+from ode_model import Ode  # noqa: E402
 
 MAC = bytes.fromhex("0050c2000001")  # made up
 NETWORK = ipaddress.IPv4Interface("2.0.0.10/8")
@@ -16,64 +18,71 @@ REPLY = (b"ESPR" + MAC + b"\x00\x0b" + b"\x16" + b"\x00" + b"Open DMX \xa0"
          + b"\x01\x00\x00" + odeconf.KNOWN_REPLY)
 
 
+class Clock:
+    """Time only passes while the tool waits."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def time(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
 class Node:
-    """Obeys commands on the command port only, like firmware 2.2."""
+    """The model of the node on a simulated network. reply replaces its search reply."""
 
-    def __init__(self, reply=REPLY, self_restart=True, unreachable=()):
-        self.unreachable = unreachable  # sending these commands fails
-        self.ip, self.reply, self.self_restart = "2.0.0.1", reply, self_restart
-        self.pending, self.commands, self.restarts, self.queue = None, [], 0, []
+    def __init__(self, reply=None, self_restart=True, unreachable=(), link_drops=False):
+        self.ode = Ode("2.0.0.1", restarts_itself=self_restart)
+        self.reply, self.unreachable, self.link_drops = reply, unreachable, link_drops
+        self.clock, self.commands, self.queues = Clock(), [], {3333: [], 3330: []}
 
-    def restart(self):
-        self.ip, self.pending = self.pending or self.ip, None
-        self.restarts += 1
+    @property
+    def ip(self):
+        return self.ode.ip
 
-    def receive(self, data, addr):
-        head = data[:4]
-        if head == b"ESPP":
-            if data[4] == 1:
-                self.queue.append((self.reply, self.ip))
-            return
-        if head in self.unreachable:
+    def send(self, data, addr):
+        now = self.clock.now
+        if data[:4] in self.unreachable or self.link_drops and now < self.ode.silent_until:
             raise OSError(65, "No route to host")
-        self.commands.append((head, addr))
-        if addr != (self.ip, odeconf.COMMAND_PORT):
+        if data[:4] != b"ESPP":
+            self.commands.append((data[:4], addr))
+        if addr[0] not in (self.ip, odeconf.BROADCAST):
             return
-        if head == b"ESCP":
-            self.pending = ".".join(map(str, data[6:10]))
-            if self.self_restart:
-                self.restart()
-        elif head == b"ESZZ":
-            self.restart()
+        reply, port, _ = self.ode.receive(data, addr[1], now)
+        if reply:
+            self.queues[port].append((self.reply or reply, (self.ip, 3330)))
 
 
 class Socket:
-    def __init__(self, node):
-        self.node = node
+    def __init__(self, node, port):
+        self.node, self.port = node, port
 
     def sendto(self, data, addr):
-        self.node.receive(data, addr)
+        self.node.send(data, addr)
+
+    def recvfrom(self, size):
+        return self.node.queues[self.port].pop(0)
 
     def close(self):
         pass
 
 
 def run(node, *args, networks=(NETWORK,)):
-    seen = [0]
-
-    def listen(socks, seconds):
-        queued, node.queue = node.queue, []
-        yield from queued
-
-    def silence(tx, rx, seconds):
-        restarted, seen[0] = node.restarts > seen[0], node.restarts
-        return 5.0 if restarted else 0.3
+    def select(socks, _, __, seconds):
+        ready = [s for s in socks if node.queues[s.port]]
+        if not ready:
+            node.clock.sleep(seconds)
+        return ready, [], []
 
     out, code = io.StringIO(), None
-    with mock.patch.multiple(odeconf, open_socket=lambda *a: Socket(node), listen=listen,
-                             longest_silence=silence, find_interface=lambda ip: None,
+    with mock.patch.multiple(odeconf, open_socket=lambda port, iface: Socket(node, port),
+                             time=node.clock, find_interface=lambda ip: None,
                              local_networks=lambda iface: list(networks),
                              is_own_address=lambda ip: str(ip) == "2.0.0.10"), \
+            mock.patch.object(odeconf.select, "select", select), \
             contextlib.redirect_stdout(out):
         try:
             odeconf.main(list(args))
@@ -83,6 +92,9 @@ def run(node, *args, networks=(NETWORK,)):
 
 
 class PacketTest(unittest.TestCase):
+    def test_model_replies_like_the_recorded_node(self):
+        self.assertEqual(Ode("2.0.0.1").search_reply(), REPLY)
+
     def test_config_packet_matches_recording(self):
         # Recorded from NMU 1.85, MAC address replaced
         recorded = bytes.fromhex(
@@ -155,6 +167,30 @@ class ToolTest(unittest.TestCase):
         node = Node(self_restart=False)
         out, _ = run(node, "--set-ip", "2.0.0.2", "--write")
         self.assertIn("2.0.0.2 - success", out)
+        self.assertEqual([c[0] for c in node.commands], [b"ESCP", b"ESZZ"])
+
+    def test_write_while_the_link_drops(self):
+        node = Node(link_drops=True)
+        out, code = run(node, "--set-ip", "2.0.0.2", "--write")
+        self.assertIn("2.0.0.2 - success", out)
+        self.assertEqual((len(node.commands), code), (1, None))
+
+    def test_silence_is_measured(self):
+        out, _ = run(Node(), "--restart")
+        seconds = float(re.search(r"longest silence: ([0-9.]+) s", out).group(1))
+        self.assertTrue(6 <= seconds < 7, seconds)
+
+    def test_no_node(self):
+        node = Node()
+        node.ode.silent_until = float("inf")
+        self.assertEqual(run(node)[1], "No node found.")
+
+    def test_node_that_ignores_commands(self):
+        node = Node()
+        node.ode.store = node.ode.restart_problem = lambda data: "for this test"
+        out, code = run(node, "--set-ip", "2.0.0.2", "--write")
+        self.assertEqual(out.count("no restart seen"), 2)
+        self.assertIn("NOT changed", str(code))
         self.assertEqual([c[0] for c in node.commands], [b"ESCP", b"ESZZ"])
 
     def test_restart_only(self):
