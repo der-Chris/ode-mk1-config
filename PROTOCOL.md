@@ -1,6 +1,7 @@
 # ODE Mk1 configuration protocol
 
-Observed on one ODE Mk1 (Rev. B, firmware 2.2). It is a variant of Enttec's
+Observed on one ODE Mk1 (Rev. B, firmware 2.2), unless something else is stated. A second
+one with firmware 2.2 was used to repeat the tests of the settings. It is a variant of Enttec's
 public ESP protocol (Enttec Show Protocol). Numbers are big-endian. MAC addresses
 below are made up.
 
@@ -37,7 +38,7 @@ answered too.
 | 10 | 2 | Device type | `00 0b` |
 | 12 | 1 | Firmware version x 10 | `16` = 22 = 2.2 |
 | 13 | 1 | Switch settings | `00` |
-| 14 | 10 | Short name. The last byte was `80`, `a0` or `c0`, reason unknown | `Open DMX ` + `a0` |
+| 14 | 10 | Short name: the first 9 characters of the device name (seen with two names). The last byte was `80`, `a0` or `c0`, reason unknown | `Open DMX ` + `a0` |
 | 24 | 1 | Options; bit 0 means "configured" in the older document | `01` |
 | 25 | 2 | TOS and TTL according to the public document | `00 00` |
 | 27 | 20 | Device name, ended with a zero byte | `Open DMX Ethernet` + 3x `00` |
@@ -63,7 +64,7 @@ Observed: bytes 47 to 49 are how NMU for Windows reads this reply. A simulated n
 | 45 = `01` and 46 = `3f` | No visible change, refresh rate still "Max." |
 
 The real node's reply fits this: it was set to Art-Net, output, subnet 0 and
-universe 0. Assumed, not tested: a real node reports other settings the same way.
+universe 0. After other settings were written to it, it reported them the same way.
 
 ## Write settings: `ESCP`, 42 bytes
 
@@ -82,12 +83,44 @@ Sent to the node's IP address on port **3330**.
 | 40 | 1 | Protocol: `00` ESP, `01` Art-Net | `01` |
 | 41 | 1 | Art-Net: subnet (first hex digit) and universe (second hex digit). Reported: with ESP one number, 0 to 255 | `00` |
 
-The example is the packet from NMU 1.85 for macOS. It is the only one that a real
-node is known to have accepted (sent to port 3330 by an earlier version of this
-tool).
+The example is the packet from NMU 1.85 for macOS. A real node accepted it on port 3330
+from an earlier version of this tool.
 
-There was no reply. The node appears to load the settings and restart by itself:
-its network link dropped within three seconds.
+There was no reply. The node loads the settings and restarts by itself: its network link
+dropped within three seconds, and it was silent for about five seconds (4.8 to 5.4 in ten
+changes).
+
+### Settings tried on the real node
+
+Observed with `odeconf.py` on firmware 2.2. Each change was read back with a search and
+then undone:
+
+| Change | Result |
+|---|---|
+| Name `ODE Test` | Accepted |
+| Universe 5 | Accepted on the second try |
+| Subnet 3 with universe 5, sent as a broadcast to port 3330 | Accepted |
+| Protocol ESP | Accepted. The node still answered searches |
+| Direction input | Accepted |
+| Address 2.0.0.20 | Accepted, but the node then answered no searches until `ESZZ`, see below |
+| Address back to 2.0.0.2 | Accepted without a problem |
+
+A second node with firmware 2.2, set to universe 1, accepted the same kinds of changes:
+name, subnet with universe (as a broadcast), protocol, direction and address, each there
+and back. All ten packets worked the first time, with 4.8 to 5.3 seconds of silence.
+
+This shows what the node stores and reports. Its DMX output and input weren't checked.
+
+On the first node, one of the first eleven packets had no effect: the node didn't restart, and kept its old settings
+after `ESZZ`. The same packet worked the next time. The reason is unknown; the packet may
+have been lost. `odeconf.py` now sends the settings again if it sees no restart.
+
+After the change to 2.0.0.20 the first node answered ping at the new address, but no search, sent
+directly or as a broadcast to either port, for at least a minute. One `ESZZ` to the new
+address on port 3330 brought it back after 11 seconds, with the right settings. The change
+back didn't need this, and neither did the second node. The reason is unknown. NMU always sends `ESZZ` after an address
+change. `odeconf.py` now sends it if the node doesn't answer after a change; that has only
+been tested with the simulated node.
 
 ### How the settings were decoded
 
@@ -107,14 +140,8 @@ Observed: NMU for Windows was recorded while it talked to a simulated node
 With the name `ODE`, a zero byte followed it, and the rest up to byte 36 was
 leftover memory from NMU. The packet stayed 42 bytes long.
 
-Assumed, not tested:
-
-- This project's node accepts these values. None of the changed settings was sent to it.
-  Reported: a node with firmware 2.2 accepted a new name, Art-Net universe and address.
-  Protocol and direction weren't tried there either.
-- Subnet and universe can be combined, so subnet 3 with universe 5 is `35`. NMU
-  reads the reply that way, but such a save wasn't recorded.
-- The node ignores what follows the zero byte of a short name.
+Subnet and universe can be combined: subnet 3 with universe 5 is `35`. NMU reads the
+reply that way, and the real node accepted it.
 
 ### Bytes 37 and 38
 
@@ -125,6 +152,8 @@ conclusion, not proof:
 - NMU for Windows sent `3f 00` in every recording, whichever setting changed.
 - With the name `ODE`, the leftover memory ran up to byte 38. Its last four bytes,
   `98 ef 3f 00`, look like a memory address of a 32-bit Windows program.
+- After `00 01` was written there, the real node reported `00 00` at the same place in
+  its reply (bytes 45 and 46).
 - Reported: the name field is 20 bytes long, and a node with firmware 2.2 accepted
   `00 00` there.
 
@@ -140,12 +169,13 @@ these versions.
 ### Old address
 
 Reported: after an address change, the node keeps answering ping at the old address too,
-until its power is unplugged.
+until its power is unplugged. This wasn't seen here: after two changes on each of two nodes,
+the old address didn't answer ping.
 
 ## Restart: `ESZZ`, 10 bytes
 
 `ESZZ` + MAC address, sent to the node's IP address on port **3330**. The node was
-silent for about six seconds. The same packet had no effect on port 3333, neither
+silent for five to six seconds. The same packet had no effect on port 3333, neither
 as a broadcast nor sent directly to the node.
 
 ## NMU 1.85 for macOS
@@ -202,8 +232,7 @@ in this document. Other versions may behave differently.
 - When the IP address was changed, `ESZZ` followed 0.46 seconds later on both
   ports. When it wasn't changed, no `ESZZ` was seen.
 
-Firmware 2.2 obeys commands sent directly to it on port 3330. Reported: it obeys
-broadcast ones there too, so this version of NMU can probably change a real node. With
+Firmware 2.2 obeys commands on port 3330, sent directly to it or as a broadcast, so this version of NMU can probably change a real node. With
 only a new IP address entered, its packet still differed from the known one in bytes 37
 and 38, which probably have no meaning.
 
@@ -218,8 +247,7 @@ and 38, which probably have no meaning.
 ## Open questions
 
 1. Does a real node ignore bytes 37 and 38 of `ESCP`?
-2. Does a real node accept a changed protocol and direction, and names with 18 or 19
-   characters?
+2. Does a real node accept names with 18 or 19 characters?
 3. What do bytes 50 to 82 of the reply mean? Reported: plugin and merge settings.
 4. Do other firmware versions behave the same way?
 5. Is the factory address 10.a.b.c made from the last three MAC bytes? The manual

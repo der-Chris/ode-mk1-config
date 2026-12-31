@@ -47,6 +47,12 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(self.search(SILENCE)[27:45], b"ODE".ljust(18, b"\0"))
         self.assertEqual(len(self.search(SILENCE)), 83)
 
+    def test_short_name_follows_the_name(self):
+        # as observed on the real node, except for the last byte, which varies
+        self.assertEqual(self.search(0)[14:23], b"Open DMX ")
+        self.ode.receive(config(name=b"ODE Test".ljust(18, b"\0")), 3330, 0)
+        self.assertEqual(self.search(SILENCE)[14:23], b"ODE Test\0")
+
     def test_longest_name(self):
         self.ode.receive(config("78 00 01 01 00", name=b"x" * 18), 3330, 0)
         self.assertEqual(self.search(SILENCE)[27:47], b"x" * 19 + b"\0")

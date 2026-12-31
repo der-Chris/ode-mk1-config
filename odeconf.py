@@ -222,11 +222,38 @@ def longest_silence(tx, rx, seconds):
     return max(gap, time.time() - last)
 
 
+def search_again(mac, iface):
+    """Search with new sockets. Returns (address, reply), or None without an answer."""
+    tx = rx = None
+    try:
+        tx, rx = open_socket(POLL_PORT, iface), open_socket(COMMAND_PORT, iface)
+        return discover(tx, rx).get(mac)
+    except OSError as e:
+        sys.exit(f"Network port not ready ({e.strerror}). Run the tool again without options.")
+    finally:
+        for s in (tx, rx):
+            if s:
+                s.close()
+
+
+def wake_up(mac, target, iface):
+    """Restart a node that has taken its new address but doesn't answer searches any more."""
+    try:
+        tx, rx = open_socket(POLL_PORT, iface), open_socket(COMMAND_PORT, iface)
+        with tx, rx:
+            rx.sendto(restart_packet(mac), target)
+            print("no answer, restart sent to", target[0])
+            wait_for_restart(tx, rx)
+    except OSError as e:
+        print(f"restart not sent ({e.strerror})")
+
+
 def wait_for_restart(tx, rx, seconds=20):
     print(f"watching the node for {seconds} seconds ...")
     gap = longest_silence(tx, rx, seconds)
     restarted = gap > 1
-    print(f"longest silence: {gap:.1f} s -", "it restarted" if restarted else "no restart seen")
+    print(f"longest silence: {gap:.1f} s -", "no restart seen" if not restarted
+          else "it restarted" if gap < seconds / 2 else "it may not be back yet")
     return restarted
 
 
@@ -336,7 +363,15 @@ def main(argv=None):
                  "node's settings before you try again. If the node is outside this computer's\n"
                  "range, add --broadcast.")
     print("settings sent to", target[0])
-    if not wait_for_restart(tx, rx):  # firmware 2.2 appears to restart by itself
+    restarted = wait_for_restart(tx, rx)  # firmware 2.2 restarts by itself
+    if not restarted:  # observed once: the node didn't react, but did the second time
+        try:
+            rx.sendto(config, target)
+            print("settings sent again to", target[0])
+        except OSError as e:
+            print(f"settings not sent again ({e.strerror})")
+        restarted = wait_for_restart(tx, rx)
+    if not restarted:
         try:
             rx.sendto(restart_packet(mac), target)
             print("restart sent to", target[0])
@@ -345,13 +380,13 @@ def main(argv=None):
         wait_for_restart(tx, rx)
     tx.close()
     rx.close()
-    try:
-        tx, rx = open_socket(POLL_PORT, iface), open_socket(COMMAND_PORT, iface)
-        now = discover(tx, rx).get(mac)
-    except OSError as e:
-        sys.exit(f"Network port not ready ({e.strerror}). Run the tool again without options.")
+    now = search_again(mac, iface)
+    if not now:  # observed after an address change: it answered ping there, but no search
+        wake_up(mac, (BROADCAST if a.broadcast else new_ip, COMMAND_PORT), iface)
+        now = search_again(mac, iface)
     if not now:
-        sys.exit("No answer yet. Wait a moment and run the tool again without options.")
+        sys.exit("No answer. Unplug the node's power, plug it in again and wait a moment. Then run\n"
+                 "the tool without options.")
     ip, settings = now[0], read_settings(now[1])
     if ip != new_ip:
         sys.exit(f"node is {'still ' if ip == old_ip else ''}at {ip}, not at {new_ip} - NOT changed")

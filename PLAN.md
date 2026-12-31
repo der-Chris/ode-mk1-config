@@ -8,11 +8,9 @@ This file stays until part B is finished.
 - [ ] Check that the GitHub Actions tests pass for `other-settings`.
 - [ ] Try the simulated node over a real network, see "Tests by hand". Its replies are
       broadcast now, which has only been tested without a network.
-- [ ] Change the name of the real node and change it back. The maintainer runs this, not
-      during a show. Start with a search and note the settings it shows.
-- [ ] Then the universe, in the same way. Protocol and direction come last, because
-      nobody has reported trying them on a real node.
-- [ ] Update the status table in README.md with the results.
+- [x] Change name, universe, subnet, protocol, direction and address of the real node, one at a
+      time, and change them back. Repeated on a second node. The results are in PROTOCOL.md.
+- [ ] Check with a lamp and Lightkey that the output follows the universe.
 - [ ] Merge `other-settings` into `main`. It includes `virtual-ode`.
 - [ ] Build part B on its own branch.
 
@@ -40,12 +38,11 @@ believe, so the first write of any new setting to a real node stays a separate s
 | Answers `ESPP` type `01` on ports 3333 and 3330, always broadcast to port 3330 | Observed |
 | Obeys commands on 3330, ignores them on 3333 | Observed |
 | No reply to `ESCP`; loads the settings and restarts by itself | Observed |
-| Silent for about 6 seconds after `ESZZ` | Observed |
-| Silent for about 6 seconds after `ESCP` too | Assumed, the length wasn't measured |
+| Silent for about 5 seconds after `ESZZ` and `ESCP` | Observed |
 | `ArtPollReply`: firmware `01 06`, names, one port, port type `80` for output | Observed |
-| Stores universe, subnet, protocol, direction and short names | Assumed from NMU 1.93 |
+| Stores universe, subnet, protocol, direction and short names | Observed |
 | Port type `40` for input | Art-Net specification, not observed |
-| Obeys broadcast commands on 3330 | Reported by NMUCompat's author |
+| Obeys broadcast commands on 3330 | Observed |
 | Ignores commands with another MAC address or an unknown length | Assumed |
 
 Bytes 37 and 38 of `ESCP` are treated as the end of the name field, see PROTOCOL.md.

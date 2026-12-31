@@ -10,14 +10,16 @@ import odeconf
 from odeconf import ARTNET, ESP, INPUT, NAME_FIELD, OUTPUT
 
 MAC = bytes.fromhex("0050c2000001")  # made up
-SILENCE = 6  # seconds. Observed after ESZZ, assumed after ESCP
+SILENCE = 5  # seconds. Observed after ESZZ and ESCP: 4.8 to 5.4
 
 
 class Ode:
-    def __init__(self, ip, can_move=True, restarts_itself=True):
+    def __init__(self, ip, can_move=True, restarts_itself=True, hangs_after_move=False):
         self.ip = ip
         self.can_move = can_move  # False: keep the address, for a program on a computer
         self.restarts_itself = restarts_itself  # observed: True. False is for tests
+        # observed once: after an address change, no answer to searches until ESZZ
+        self.hangs_after_move, self.hangs = hangs_after_move, False
         self.name = odeconf.KNOWN_NAME
         self.direction, self.protocol, self.subnet, self.universe = OUTPUT, ARTNET, 0, 0
         self.stored = None  # settings that take effect with the next restart
@@ -48,7 +50,7 @@ class Ode:
 
     def search_reply(self):
         return (b"ESPR" + MAC + odeconf.KNOWN_TYPE + bytes([odeconf.KNOWN_FIRMWARE, 0])
-                + b"Open DMX \xa0"  # assumed: doesn't follow the device name
+                + self.name[:9].ljust(9, b"\0") + b"\xa0"  # observed with two names
                 + b"\x01\x00\x00" + self.name.ljust(NAME_FIELD, b"\0")
                 + bytes([self.direction, self.protocol, self.subnet << 4 | self.universe])
                 + bytes(13) + b"\xff" * 16 + bytes(4))
@@ -63,6 +65,8 @@ class Ode:
             reply = artnet.poll_reply(self.ip, MAC, self.name, self.subnet, self.universe,
                                       self.direction == INPUT)
             return reply, artnet.ARTNET_PORT, None
+        if self.hangs and data[:4] != b"ESZZ":
+            return None, None, "ignored, the node needs a restart"
         if data[:5] == b"ESPP\x01":  # observed: other search types get no reply
             return self.search_reply(), odeconf.COMMAND_PORT, None
         if data[:4] not in (b"ESCP", b"ESZZ"):
@@ -74,7 +78,10 @@ class Ode:
             return None, None, "ignored, " + problem
         if data[:4] == b"ESCP" and not self.restarts_itself:
             return None, None, "stored, waiting for a restart"
-        return None, None, self.restart(now)
+        old_ip = self.ip
+        note = self.restart(now)
+        self.hangs = self.hangs_after_move and self.ip != old_ip
+        return None, None, note
 
     def store(self, d):
         """Store the settings of an ESCP packet, or say why not. All refusals are assumed."""

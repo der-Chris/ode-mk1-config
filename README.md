@@ -15,19 +15,22 @@ that finds the node and changes its settings.
 | What | State |
 |---|---|
 | Find the node | Works |
-| Restart the node | Worked with an earlier version |
-| Change the IP address | Worked with an earlier version; the new address survived a power cycle |
-| Change the name, subnet or universe | Only tested with a simulated node. The author of [NMUCompat](https://github.com/2bbb/NMUCompat) reports that a real one accepts a new name and universe |
-| Change protocol or direction | Only tested with a simulated node |
+| Restart the node | Works |
+| Change the IP address | Works. The new address survived a power cycle with an earlier version |
+| Change name, subnet, universe, protocol or direction | Works: the node stored and reported each change. DMX itself wasn't checked |
 
-Tested on **one device**: ODE Mk1 (Rev. B), firmware 2.2, set to Art-Net output,
-subnet 0, universe 0, with the default device name. The tool refuses to change a node
+Tested on **two devices**: ODE Mk1 with firmware 2.2, set to Art-Net output, with the
+default device name. The tool refuses to change a node
 with another type or firmware, or with settings it can't read, but `--restart` doesn't
 check this. After the address change the node reported the same output and universe as
 before; a test with a real lamp is still to come.
 
-The current version has found the real node. Its restart and changes have only been
-tested against a simulated one.
+Not tried on a real node yet: names with 18 or 19 characters.
+
+Two problems happened once each on the first node, never on the second, and the tool now handles them. If the
+node doesn't react to new settings, it sends them again. If the node doesn't answer after
+an address change, it restarts it. Both have only been tested with the simulated node. If
+the node still can't be found afterwards, unplug its power for a moment.
 
 Not supported on purpose: factory reset, the direction "disabled", and the refresh rate,
 which only newer firmware has. None of them has been recorded or tried here.
@@ -64,8 +67,8 @@ You can combine them. What you leave out stays as it is. Nothing is changed with
 lighting software has to use the same universe and protocol as the node.
 
 If the node is outside the computer's range, add `--broadcast`. The command then goes to
-all devices, and only the node with the right MAC address should obey. This has only been
-tested with a simulated node; NMUCompat's author reports that it works.
+all devices, and only the node with the right MAC address should obey. The real node
+accepted a broadcast change, but it was inside the computer's range at the time.
 
 On macOS the tool uses the network port that leads to 2.0.0.1. If your node is in
 another range, add `--near <node IP>` or `--interface en11`.
@@ -79,7 +82,7 @@ doesn't check whether another device already uses the address.
 Leave power and network connected until it's finished, then write the new address
 on the device. There is no display to read it from. Unplug the node's power once before
 another device gets the old address: NMUCompat's author reports that the node keeps
-answering there until then.
+answering there until then. That wasn't seen with this project's nodes.
 
 ## NMU 1.85 on macOS
 

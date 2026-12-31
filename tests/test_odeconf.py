@@ -34,8 +34,8 @@ class Clock:
 class Node:
     """The model of the node on a simulated network. reply replaces its search reply."""
 
-    def __init__(self, reply=None, self_restart=True, unreachable=(), link_drops=False):
-        self.ode = Ode("2.0.0.1", restarts_itself=self_restart)
+    def __init__(self, reply=None, self_restart=True, unreachable=(), link_drops=False, hangs=False):
+        self.ode = Ode("2.0.0.1", restarts_itself=self_restart, hangs_after_move=hangs)
         self.reply, self.unreachable, self.link_drops = reply, unreachable, link_drops
         self.clock, self.commands, self.queues = Clock(), [], {3333: [], 3330: []}
 
@@ -68,6 +68,12 @@ class Socket:
 
     def close(self):
         pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
 
 
 def run(node, *args, networks=(NETWORK,)):
@@ -191,7 +197,38 @@ class ToolTest(unittest.TestCase):
         node = Node(self_restart=False)
         out, _ = run(node, "--set-ip", "2.0.0.2", "--write")
         self.assertIn("2.0.0.2 - success", out)
-        self.assertEqual([c[0] for c in node.commands], [b"ESCP", b"ESZZ"])
+        self.assertEqual([c[0] for c in node.commands], [b"ESCP", b"ESCP", b"ESZZ"])
+
+    def test_node_that_stays_silent_after_a_new_address(self):
+        for extra, target in (([], "2.0.0.2"), (["--broadcast"], odeconf.BROADCAST)):
+            with self.subTest(extra):
+                node = Node(hangs=True)
+                out, code = run(node, "--set-ip", "2.0.0.2", "--write", *extra)
+                self.assertIn("may not be back yet", out)
+                self.assertIn("2.0.0.2 - success", out)
+                self.assertEqual((node.commands[1:], code), ([(b"ESZZ", (target, 3330))], None))
+
+    def test_node_that_never_comes_back(self):
+        node = Node(hangs=True, unreachable=(b"ESZZ",))
+        out, code = run(node, "--set-ip", "2.0.0.2", "--write")
+        self.assertIn("restart not sent", out)
+        self.assertIn("Unplug the node's power", str(code))
+
+    def test_lost_settings_are_sent_again(self):
+        node = Node()
+        receive, lost = node.ode.receive, []
+
+        def lose_the_first(data, port, now):
+            if data[:4] == b"ESCP" and not lost:
+                lost.append(data)
+                return None, None, None
+            return receive(data, port, now)
+
+        node.ode.receive = lose_the_first
+        out, code = run(node, "--universe", "5", "--write")
+        self.assertIn("settings sent again", out)
+        self.assertIn("success", out)
+        self.assertEqual(([c[0] for c in node.commands], code), ([b"ESCP", b"ESCP"], None))
 
     def test_write_while_the_link_drops(self):
         node = Node(link_drops=True)
@@ -202,7 +239,7 @@ class ToolTest(unittest.TestCase):
     def test_silence_is_measured(self):
         out, _ = run(Node(), "--restart")
         seconds = float(re.search(r"longest silence: ([0-9.]+) s", out).group(1))
-        self.assertTrue(6 <= seconds < 7, seconds)
+        self.assertTrue(5 <= seconds < 6, seconds)
 
     def test_no_node(self):
         node = Node()
@@ -213,9 +250,9 @@ class ToolTest(unittest.TestCase):
         node = Node()
         node.ode.store = node.ode.restart_problem = lambda data: "for this test"
         out, code = run(node, "--set-ip", "2.0.0.2", "--write")
-        self.assertEqual(out.count("no restart seen"), 2)
+        self.assertEqual(out.count("no restart seen"), 3)
         self.assertIn("NOT changed", str(code))
-        self.assertEqual([c[0] for c in node.commands], [b"ESCP", b"ESZZ"])
+        self.assertEqual([c[0] for c in node.commands], [b"ESCP", b"ESCP", b"ESZZ"])
 
     def test_restart_only(self):
         node = Node()
@@ -375,7 +412,7 @@ class ToolTest(unittest.TestCase):
         node = Node(self_restart=False)
         run(node, "--universe", "5", "--broadcast", "--write")
         run(node, "--restart", "--broadcast")
-        self.assertEqual([c[1][0] for c in node.commands], [odeconf.BROADCAST] * 3)
+        self.assertEqual([c[1][0] for c in node.commands], [odeconf.BROADCAST] * 4)
 
     def test_settings_that_did_not_arrive_are_reported(self):
         node = Node()
