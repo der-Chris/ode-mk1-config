@@ -1,7 +1,20 @@
 # Plan: virtual ODE and DMX viewer
 
 Part A is built, but its tests by hand are still to come. Part B isn't built yet.
-This file is removed before the branch is merged.
+This file stays until part B is finished.
+
+## Next steps
+
+- [ ] Check that the GitHub Actions tests pass for `other-settings`.
+- [ ] Try the simulated node over a real network, see "Tests by hand". Its replies are
+      broadcast now, which has only been tested without a network.
+- [ ] Change the name of the real node and change it back. The maintainer runs this, not
+      during a show. Start with a search and note the settings it shows.
+- [ ] Then the universe, in the same way. Protocol and direction come last, because
+      nobody has reported trying them on a real node.
+- [ ] Update the status table in README.md with the results.
+- [ ] Merge `other-settings` into `main`. It includes `virtual-ode`.
+- [ ] Build part B on its own branch.
 
 **Part A, virtual ODE:** a simulated node that obeys commands, so that new settings
 can be tried from start to finish without the real node.
@@ -82,7 +95,7 @@ One commit each. All tests pass after every step.
    same universe, or when data arrives only for another universe.
    *Done when:* the text is tested without a terminal, and changing the universe
    changes which data is shown.
-8. **Docs.** README, PROTOCOL.md and RECORDING.md. Remove this file.
+8. **Docs.** README, PROTOCOL.md and RECORDING.md. Remove this file when part B is done.
 
 ## Tests by hand
 
