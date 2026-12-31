@@ -58,7 +58,8 @@ def parse_config(d):
     """The fields of an ESCP packet, or None if it doesn't have the known form."""
     if len(d) != 42 or d[:4] != b"ESCP" or d[16:18] != b"\x00\x18":
         return None
-    name, _, rest = d[19:37].partition(b"\0")
+    name = d[19:39].partition(b"\0")[0]
+    rest = d[19:37].partition(b"\0")[2]  # bytes 37 and 38 are shown separately
     return {
         "device type": d[4:6].hex(),
         "ip": ".".join(map(str, d[6:10])),

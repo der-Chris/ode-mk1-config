@@ -54,6 +54,11 @@ class ParseTest(unittest.TestCase):
         self.assertEqual((f["ip"], f["name"], f["unknown bytes"], f["direction"], f["protocol"]),
                          ("2.0.0.2", "'Open DMX Ethernet'", "00 01", "output", "Art-Net"))
 
+    def test_longest_name(self):
+        settings = odeconf.KNOWN_SETTINGS._replace(name=b"x" * 19)
+        f = pr.parse_config(odeconf.config_packet(b"\x00\x0b", "2.0.0.2", MAC, settings))
+        self.assertEqual((f["name"], f["direction"]), (repr("x" * 19), "output"))
+
     def test_short_name_hides_leftover_memory(self):
         f = pr.parse_config(config(name=b"ODE\0secret-memory!"))
         self.assertEqual((f["name"], f["after the name"]), ("'ODE'", "leftover memory"))

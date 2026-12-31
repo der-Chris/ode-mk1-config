@@ -68,13 +68,16 @@ class FakeNodeTest(unittest.TestCase):
     def test_search_is_answered_on_port_3330(self):
         for port in (3333, 3330):
             sent, _ = handle(b"ESPP\x01", port)
-            self.assertEqual(sent, [(fake_node.REPLY, ("2.0.0.10", 3330))])
+            self.assertEqual(sent, [(fake_node.REPLY, (odeconf.BROADCAST, 3330))])
 
     def test_nothing_else_is_answered(self):
         for data in (b"ESPP\x00", b"ESPP\x02", b"ESPP", b"", CONFIG, b"ESZZ" + fake_node.MAC,
                      fake_node.REPLY, b"\xff\x00\x01\x02\x03"):
             with self.subTest(data):
                 self.assertEqual(handle(data)[0], [])
+
+    def test_own_broadcast_is_not_shown(self):
+        self.assertEqual(handle(fake_node.REPLY, 3330), ([], ""))
 
     def test_commands_are_shown_completely(self):
         _, out = handle(CONFIG, 3330)
@@ -104,7 +107,7 @@ class FakeNodeTest(unittest.TestCase):
         s = Socket(b"ESPP\x01")
         with contextlib.redirect_stdout(io.StringIO()):
             fake_node.handle(s, 3333, reply)
-        self.assertEqual(s.sent, [(reply, ("2.0.0.10", 3330))])
+        self.assertEqual(s.sent, [(reply, (odeconf.BROADCAST, 3330))])
 
     def test_reply_option(self):
         self.assertIn("45 to 49: 00 00 01 01 00", start()[0])
@@ -245,7 +248,7 @@ class AddressTest(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 fake_node.handle_obeying(s, 3333, Ode("2.0.0.5"), set(), self.address)
             self.assertEqual(s.sent, [])
-        socks[3330].sendto.assert_called_once_with(Ode("2.0.0.5").search_reply(), ("2.0.0.10", 3330))
+        socks[3330].sendto.assert_called_once_with(Ode("2.0.0.5").search_reply(), (odeconf.BROADCAST, 3330))
 
 
 class ObeyTest(unittest.TestCase):
@@ -269,7 +272,11 @@ class ObeyTest(unittest.TestCase):
         self.assertEqual(self.send(b"ESPP\x01", 3333)[0], [])  # restarting
         self.now += SILENCE
         (reply, addr), = self.send(b"ESPP\x01", 3333)[0]
-        self.assertEqual((reply[47:50].hex(" "), addr), ("01 01 35", ("2.0.0.10", 3330)))
+        self.assertEqual((reply[47:50].hex(" "), addr), ("01 01 35", (odeconf.BROADCAST, 3330)))
+
+    def test_own_broadcast_is_not_shown(self):
+        self.ode.universe = 5
+        self.assertEqual(self.send(self.ode.search_reply(), 3330), ([], ""))
 
     def test_artpoll_is_answered_but_shown_once(self):
         sent, out = self.send(artnet.ARTPOLL, 6454)

@@ -1,10 +1,11 @@
 # ode-mk1-config
 
-Change the IP address of an **Enttec Open DMX Ethernet (ODE) Mk1** without NMU.
+Change the IP address, name, universe, protocol and direction of an **Enttec Open DMX
+Ethernet (ODE) Mk1** without NMU.
 
 Enttec has discontinued NMU, the only official tool that could configure this
 device, and EMU can't do it. This is a small Python script with no dependencies
-that finds the node and sets a new address.
+that finds the node and changes its settings.
 
 > Unofficial. Not affiliated with or endorsed by Enttec. Writing settings to old
 > hardware always carries some risk. Don't try it right before a show.
@@ -16,16 +17,20 @@ that finds the node and sets a new address.
 | Find the node | Works |
 | Restart the node | Worked with an earlier version |
 | Change the IP address | Worked with an earlier version; the new address survived a power cycle |
-| Change universe, protocol, direction or name | Not supported yet |
+| Change the name, subnet or universe | Only tested with a simulated node. The author of [NMUCompat](https://github.com/2bbb/NMUCompat) reports that a real one accepts a new name and universe |
+| Change protocol or direction | Only tested with a simulated node |
 
 Tested on **one device**: ODE Mk1 (Rev. B), firmware 2.2, set to Art-Net output,
-subnet 0, universe 0, with the default device name. The tool refuses to change
-the address of anything else, but `--restart` doesn't check this. After the change
-the node reports the same output and universe as before; a test with a real lamp
-is still to come.
+subnet 0, universe 0, with the default device name. The tool refuses to change a node
+with another type or firmware, or with settings it can't read, but `--restart` doesn't
+check this. After the address change the node reported the same output and universe as
+before; a test with a real lamp is still to come.
 
-The current version has found the real node. Its restart and address change have
-only been tested against a simulated one.
+The current version has found the real node. Its restart and changes have only been
+tested against a simulated one.
+
+Not supported on purpose: factory reset, the direction "disabled", and the refresh rate,
+which only newer firmware has. None of them has been recorded or tried here.
 
 Used with the real node on macOS with Python 3.14. It needs Python 3.8 or later.
 On Linux and Windows only the simulated tests have been run, not a real node.
@@ -41,8 +46,26 @@ On Linux and Windows only the simulated tests have been run, not a real node.
 python3 odeconf.py                            # find the node
 python3 odeconf.py --set-ip 2.0.0.2           # dry run, sends no change
 python3 odeconf.py --set-ip 2.0.0.2 --write   # change the address
+python3 odeconf.py --subnet 0 --universe 5    # dry run with other settings
 python3 odeconf.py --restart                  # only restart the node
 ```
+
+| Option | New value |
+|---|---|
+| `--set-ip` | IP address |
+| `--name` | Device name, 1 to 19 characters without accents |
+| `--subnet` | Art-Net subnet, 0 to 15 |
+| `--universe` | Universe, 0 to 15; with ESP 0 to 255 |
+| `--protocol` | `artnet` or `esp` |
+| `--direction` | `output` (network to DMX) or `input` (DMX to network) |
+
+You can combine them. What you leave out stays as it is. Nothing is changed without
+`--write`. Note the settings that the search shows first, so that you can go back. Your
+lighting software has to use the same universe and protocol as the node.
+
+If the node is outside the computer's range, add `--broadcast`. The command then goes to
+all devices, and only the node with the right MAC address should obey. This has only been
+tested with a simulated node; NMUCompat's author reports that it works.
 
 On macOS the tool uses the network port that leads to 2.0.0.1. If your node is in
 another range, add `--near <node IP>` or `--interface en11`.
@@ -54,7 +77,9 @@ Windows the tool can't check the range, so it always asks for that option. It
 doesn't check whether another device already uses the address.
 
 Leave power and network connected until it's finished, then write the new address
-on the device. There is no display to read it from.
+on the device. There is no display to read it from. Unplug the node's power once before
+another device gets the old address: NMUCompat's author reports that the node keeps
+answering there until then.
 
 ## NMU 1.85 on macOS
 

@@ -24,7 +24,7 @@ believe, so the first write of any new setting to a real node stays a separate s
 
 | Behavior | Basis |
 |---|---|
-| Answers `ESPP` type `01` on ports 3333 and 3330, always to port 3330 | Observed |
+| Answers `ESPP` type `01` on ports 3333 and 3330, always broadcast to port 3330 | Observed |
 | Obeys commands on 3330, ignores them on 3333 | Observed |
 | No reply to `ESCP`; loads the settings and restarts by itself | Observed |
 | Silent for about 6 seconds after `ESZZ` | Observed |
@@ -32,11 +32,10 @@ believe, so the first write of any new setting to a real node stays a separate s
 | `ArtPollReply`: firmware `01 06`, names, one port, port type `80` for output | Observed |
 | Stores universe, subnet, protocol, direction and short names | Assumed from NMU 1.93 |
 | Port type `40` for input | Art-Net specification, not observed |
-| Obeys broadcast commands on 3330 | Assumed |
+| Obeys broadcast commands on 3330 | Reported by NMUCompat's author |
 | Ignores commands with another MAC address or an unknown length | Assumed |
 
-Bytes 37 and 38 of `ESCP` are shown and otherwise ignored, because their meaning is
-unknown.
+Bytes 37 and 38 of `ESCP` are treated as the end of the name field, see PROTOCOL.md.
 
 ## Files
 
@@ -116,4 +115,4 @@ The real node stays unplugged in both.
 3. Part A is tried with NMU before part B is built, because NMU may show that an
    assumption is wrong. *Decided.*
 
-After this, task 6 (other settings in `odeconf.py`) gets its own proposal and branch.
+Task 6 (other settings in `odeconf.py`) is done on its own branch, `other-settings`.

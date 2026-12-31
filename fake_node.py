@@ -61,18 +61,27 @@ def describe(data):
     return text
 
 
+def is_own_reply(data):
+    """The simulated node's own broadcast can come back to it."""
+    return data[:10] == REPLY[:10]
+
+
 def handle(sock, port, node_reply=REPLY):
     data, addr = sock.recvfrom(2048)
+    if is_own_reply(data):
+        return
     reply = answer(data, node_reply)
     print(f"{time.strftime('%H:%M:%S')} from {addr[0]} to port {port}: {describe(data)}", flush=True)
     if reply:
-        # like the real node: always to port 3330, whichever port was asked
-        sock.sendto(reply, (addr[0], odeconf.COMMAND_PORT))
+        # like the real node: to everyone on port 3330, whoever asked and on whichever port
+        sock.sendto(reply, (odeconf.BROADCAST, odeconf.COMMAND_PORT))
 
 
 def handle_obeying(sock, port, ode, pollers, address=None):
     """Like handle(), but the node obeys. pollers: who has sent an ArtPoll so far."""
     data, addr = sock.recvfrom(2048)
+    if is_own_reply(data):
+        return
     reply, reply_port, note = ode.receive(data, port, time.monotonic())
     if artnet.is_poll(data):  # lighting software repeats it every few seconds
         text = None if addr[0] in pollers else "ArtPoll, shown only once"
@@ -87,7 +96,9 @@ def handle_obeying(sock, port, ode, pollers, address=None):
         if address:
             sock = address.socks.get(reply_port)
         if sock:
-            sock.sendto(reply, (addr[0], reply_port))
+            # like the real node: search replies go to everyone
+            to = odeconf.BROADCAST if reply_port == odeconf.COMMAND_PORT else addr[0]
+            sock.sendto(reply, (to, reply_port))
 
 
 class Address:

@@ -7,11 +7,10 @@ import ipaddress
 
 import artnet
 import odeconf
+from odeconf import ARTNET, ESP, INPUT, NAME_FIELD, OUTPUT
 
 MAC = bytes.fromhex("0050c2000001")  # made up
 SILENCE = 6  # seconds. Observed after ESZZ, assumed after ESCP
-OUTPUT, INPUT = 1, 2
-ESP, ARTNET = 0, 1
 
 
 class Ode:
@@ -39,7 +38,7 @@ class Ode:
         except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise ValueError(f"wrong or missing value ({e})") from None
         allowed = (OUTPUT, INPUT), (ESP, ARTNET), range(16), range(16)
-        if (len(name) > 17 or b"\0" in name
+        if (len(name) >= NAME_FIELD or b"\0" in name
                 or not all(type(n) is int and n in a for n, a in zip(numbers, allowed))):
             raise ValueError("a value isn't allowed")
         self.name = name
@@ -50,7 +49,7 @@ class Ode:
     def search_reply(self):
         return (b"ESPR" + MAC + odeconf.KNOWN_TYPE + bytes([odeconf.KNOWN_FIRMWARE, 0])
                 + b"Open DMX \xa0"  # assumed: doesn't follow the device name
-                + b"\x01\x00\x00" + self.name.ljust(18, b"\0") + bytes(2)
+                + b"\x01\x00\x00" + self.name.ljust(NAME_FIELD, b"\0")
                 + bytes([self.direction, self.protocol, self.subnet << 4 | self.universe])
                 + bytes(13) + b"\xff" * 16 + bytes(4))
 
@@ -83,10 +82,9 @@ class Ode:
             return "unknown form"
         if d[10:16] != MAC:
             return "it's for another MAC address"
-        name, end, _ = d[19:37].partition(b"\0")
+        name, end, _ = d[19:19 + NAME_FIELD].partition(b"\0")  # what follows the zero is ignored
         if d[18] != 1 or not end or d[39] not in (OUTPUT, INPUT) or d[40] not in (ESP, ARTNET):
             return "unknown settings"
-        # bytes 37 and 38: meaning unknown, so they aren't looked at
         self.stored = (str(ipaddress.IPv4Address(d[6:10])), name, d[39], d[40], d[41] >> 4, d[41] & 15)
         return None
 

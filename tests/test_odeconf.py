@@ -102,6 +102,30 @@ class PacketTest(unittest.TestCase):
             "01 4f70656e20444d582045746865726e6574 000001010100")
         self.assertEqual(odeconf.config_packet(b"\x00\x0b", "2.0.0.2", MAC), recorded)
 
+    def test_default_packet_keeps_the_bytes_a_real_node_accepted(self):
+        old = odeconf.read_settings(REPLY)
+        self.assertEqual(old, odeconf.KNOWN_SETTINGS)
+        self.assertEqual(odeconf.config_packet(b"\x00\x0b", "2.0.0.2", MAC, old),
+                         odeconf.config_packet(b"\x00\x0b", "2.0.0.2", MAC))
+
+    def test_changed_packets_match_recordings(self):
+        # Last three bytes as recorded from NMU 1.93
+        for last, change in {"01 01 01": {"universe": 1}, "01 01 05": {"universe": 5},
+                             "01 01 30": {"subnet": 3}, "01 00 00": {"protocol": "esp"},
+                             "02 01 00": {"direction": "input"}, "01 01 00": {"name": b"ODE"}}.items():
+            with self.subTest(change):
+                new = odeconf.changed_settings(odeconf.KNOWN_SETTINGS, **change)
+                packet = odeconf.config_packet(b"\x00\x0b", "2.0.0.2", MAC, new)
+                self.assertEqual((len(packet), packet[16:19].hex(" ")), (42, "00 18 01"))
+                self.assertEqual(packet[39:].hex(" "), last)
+                self.assertEqual(packet[19:39].split(b"\0")[0], change.get("name", odeconf.KNOWN_NAME))
+
+    def test_every_name_length_ends_with_a_zero(self):
+        for n in range(1, 20):
+            packet = odeconf.config_packet(b"\x00\x0b", "2.0.0.2", MAC,
+                                           odeconf.KNOWN_SETTINGS._replace(name=b"x" * n))
+            self.assertEqual((len(packet), packet[19:20 + n]), (42, b"x" * n + b"\0"))
+
     def test_raw_output_hides_the_device(self):
         text = odeconf.masked(REPLY)
         self.assertIn("00 50 c2 xx xx xx 00 0b 16", text)
@@ -247,18 +271,125 @@ class ToolTest(unittest.TestCase):
         for name, reply in {
             "firmware": REPLY[:12] + b"\x15" + REPLY[13:],
             "type": REPLY[:10] + b"\x00\x11" + REPLY[12:],
-            "settings": REPLY.replace(b"\0\0\0\1\1", b"\0\0\1\1\1"),
-            "direction": REPLY[:47] + b"\x02" + REPLY[48:],
-            "protocol": REPLY[:48] + b"\x00" + REPLY[49:],
-            "universe": REPLY[:49] + b"\x05" + REPLY[50:],
-            "subnet": REPLY[:49] + b"\x30" + REPLY[50:],
-            "device name": REPLY.replace(b"Open DMX Ethernet", b"Other DMX Etherne"),
+            "newer firmware": REPLY[:12] + b"\x18" + REPLY[13:],
+            "options": REPLY[:24] + b"\x00" + REPLY[25:],
+            "direction disabled": REPLY[:47] + b"\x00" + REPLY[48:],
+            "direction": REPLY[:47] + b"\x03" + REPLY[48:],
+            "protocol": REPLY[:48] + b"\x02" + REPLY[49:],
+            "unknown part": REPLY[:50] + b"\x01" + REPLY[51:],
+            "last byte": REPLY[:-1] + b"\x01",
+            "short reply": REPLY[:49],
+            "longer reply": REPLY + b"\0",
+            "endless name": REPLY[:27] + b"x" * 20 + REPLY[47:],
+            "unreadable name": REPLY[:27] + b"\x07" + REPLY[28:],
         }.items():
             with self.subTest(name):
                 node = Node(reply)
-                _, code = run(node, "--set-ip", "2.0.0.2", "--write")
-                self.assertIn("Nothing sent", str(code))
+                for change in (["--set-ip", "2.0.0.2"], ["--universe", "5"]):
+                    _, code = run(node, *change, "--write")
+                    self.assertIn("Nothing sent", str(code))
                 self.assertEqual(node.commands, [])
+
+    def test_search_shows_the_settings(self):
+        self.assertIn("settings: 'Open DMX Ethernet', output, Art-Net, subnet 0, universe 0", run(Node())[0])
+        other = Node(REPLY[:10] + b"\x00\x11" + REPLY[12:])
+        self.assertNotIn("settings:", run(other)[0])
+
+    def test_each_setting_alone(self):
+        for args, key, value in ((["--name", "Bar left"], "name", "Bar left"), (["--universe", "5"], "universe", 5),
+                                 (["--subnet", "3"], "subnet", 3), (["--protocol", "esp"], "protocol", 0),
+                                 (["--direction", "input"], "direction", 2)):
+            with self.subTest(key):
+                node = Node()
+                expected = {**node.ode.settings(), key: value}
+                out, _ = run(node, *args)
+                self.assertIn("Dry run", out)
+                self.assertEqual(node.commands, [])
+                out, code = run(node, *args, "--write")
+                self.assertIn("success", out)
+                self.assertNotIn("change address", out)
+                self.assertEqual((node.ode.settings(), code), (expected, None))
+                self.assertEqual(node.commands, [(b"ESCP", ("2.0.0.1", 3330))])
+
+    def test_all_settings_at_once_and_back(self):
+        node = Node()
+        out, code = run(node, "--set-ip", "2.0.0.2", "--name", "x" * 19, "--subnet", "3", "--universe", "5",
+                        "--direction", "input", "--write")
+        self.assertIn("change universe: subnet 0, universe 0 -> subnet 3, universe 5", out)
+        self.assertIn("Unplug the node's power once before another device uses 2.0.0.1", out)
+        self.assertEqual((node.ode.settings(), code),
+                         ({"ip": "2.0.0.2", "name": "x" * 19, "direction": 2, "protocol": 1,
+                           "subnet": 3, "universe": 5}, None))
+        run(node, "--set-ip", "2.0.0.1", "--name", "Open DMX Ethernet", "--subnet", "0", "--universe", "0",
+            "--direction", "output", "--write")
+        self.assertEqual(node.ode.settings(), Ode("2.0.0.1").settings())
+
+    def test_new_address_keeps_other_settings(self):
+        node = Node()
+        run(node, "--name", "Bar", "--universe", "5", "--write")
+        run(node, "--set-ip", "2.0.0.2", "--write")
+        self.assertEqual((node.ip, node.ode.name, node.ode.universe), ("2.0.0.2", b"Bar", 5))
+
+    def test_subnet_and_universe_keep_each_other(self):
+        node = Node()
+        run(node, "--subnet", "3", "--write")
+        run(node, "--universe", "5", "--write")
+        self.assertEqual((node.ode.subnet, node.ode.universe), (3, 5))
+
+    def test_esp_has_one_universe_number(self):
+        node = Node()
+        out, _ = run(node, "--protocol", "esp", "--universe", "200", "--write")
+        self.assertIn("ESP, universe 200", out)
+        self.assertEqual((node.ode.subnet, node.ode.universe), (12, 8))
+        node.commands.clear()
+        _, code = run(node, "--subnet", "1", "--write")
+        self.assertIn("Nothing sent", str(code))
+        self.assertEqual(node.commands, [])
+
+    def test_artnet_universe_is_limited(self):
+        node = Node()
+        _, code = run(node, "--universe", "16", "--write")
+        self.assertIn("Nothing sent", str(code))
+        self.assertEqual(node.commands, [])
+
+    def test_no_difference_sends_nothing(self):
+        node = Node()
+        out, _ = run(node, "--set-ip", "2.0.0.1", "--universe", "0", "--write")
+        self.assertIn("already has", out)
+        self.assertEqual(node.commands, [])
+
+    def test_wrong_options_are_refused(self):
+        for args in (["--name", ""], ["--name", "x" * 20], ["--name", "B\u00fchne"], ["--name", "a\nb"],
+                     ["--universe", "256"], ["--universe", "-1"], ["--universe", "x"], ["--subnet", "16"],
+                     ["--protocol", "sacn"], ["--direction", "disabled"], ["--write"], ["--broadcast"],
+                     ["--restart", "--universe", "5"]):
+            with self.subTest(args), contextlib.redirect_stderr(io.StringIO()):
+                node = Node()
+                self.assertEqual((run(node, *args)[1], node.commands), (2, []))
+
+    def test_broadcast(self):
+        node = Node()
+        out, _ = run(node, "--universe", "5", "--broadcast", "--write")
+        self.assertIn("success", out)
+        self.assertEqual(node.commands, [(b"ESCP", (odeconf.BROADCAST, 3330))])
+        node = Node(self_restart=False)
+        run(node, "--universe", "5", "--broadcast", "--write")
+        run(node, "--restart", "--broadcast")
+        self.assertEqual([c[1][0] for c in node.commands], [odeconf.BROADCAST] * 3)
+
+    def test_settings_that_did_not_arrive_are_reported(self):
+        node = Node()
+        store = node.ode.store
+
+        def only_the_address(data):
+            problem = store(data)
+            node.ode.stored = node.ode.stored[:1] + (odeconf.KNOWN_NAME, 1, 1, 0, 0)
+            return problem
+
+        node.ode.store = only_the_address
+        out, code = run(node, "--set-ip", "2.0.0.2", "--universe", "5", "--write")
+        self.assertIn("at 2.0.0.2, but its settings are NOT as requested", str(code))
+        self.assertNotIn("success", out)
 
 
 if __name__ == "__main__":

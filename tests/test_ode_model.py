@@ -47,6 +47,11 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(self.search(SILENCE)[27:45], b"ODE".ljust(18, b"\0"))
         self.assertEqual(len(self.search(SILENCE)), 83)
 
+    def test_longest_name(self):
+        self.ode.receive(config("78 00 01 01 00", name=b"x" * 18), 3330, 0)
+        self.assertEqual(self.search(SILENCE)[27:47], b"x" * 19 + b"\0")
+        self.ode.load(self.ode.settings())
+
     def test_new_address(self):
         self.ode.receive(config(ip=(2, 0, 0, 9)), 3330, 0)
         self.assertEqual(self.ode.ip, "2.0.0.9")
@@ -73,7 +78,7 @@ class ModelTest(unittest.TestCase):
         good = config("3f 00 01 01 05")
         for data in (good[:-1], good + b"\0", good[:5] + b"\x11" + good[6:], good[:18] + b"\0" + good[19:],
                      config(mac=other), config("3f 00 03 01 00"), config("3f 00 01 02 00"),
-                     config(name=b"x" * 18), b"ESZZ", b"ESZZ" + other, b"ESZZ" + MAC + b"\0"):
+                     config("78 78 01 01 00", name=b"x" * 18), b"ESZZ", b"ESZZ" + other, b"ESZZ" + MAC + b"\0"):
             with self.subTest(data.hex(" ")):
                 self.assertIn("ignored", self.ode.receive(data, 3330, 0)[2])
         self.assertEqual((self.ode.restarts, self.ode.stored), (0, None))
@@ -97,7 +102,7 @@ class ModelTest(unittest.TestCase):
     def test_damaged_settings_are_refused(self):
         good = self.ode.settings()
         for change in ({"universe": 16}, {"subnet": -1}, {"direction": 3}, {"protocol": "1"},
-                       {"universe": True}, {"ip": "2.0.0"}, {"name": "x" * 18}, {"name": "a\0b"},
+                       {"universe": True}, {"ip": "2.0.0"}, {"name": "x" * 20}, {"name": "a\0b"},
                        {"name": "\u20ac"}, {"name": None}):
             with self.subTest(change), self.assertRaises(ValueError):
                 self.ode.load({**good, **change})

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Find an Enttec Open DMX Ethernet (ODE) Mk1 and change its IP address.
+"""Find an Enttec Open DMX Ethernet (ODE) Mk1 and change its settings.
 
-  python3 odeconf.py                          find the node
+  python3 odeconf.py                          find the node, show its settings
   python3 odeconf.py --set-ip 2.0.0.2         show what would be sent
   python3 odeconf.py --set-ip 2.0.0.2 --write change the address
+  python3 odeconf.py --universe 5 --name Bar  other settings, also --subnet,
+                                              --protocol and --direction
   python3 odeconf.py --restart                only restart the node
 
 Unofficial and not affiliated with Enttec. Use at your own risk.
@@ -17,22 +19,69 @@ import socket
 import subprocess
 import sys
 import time
+from typing import NamedTuple
 
 POLL_PORT = 3333
 COMMAND_PORT = 3330  # the node also sends all its replies to this port
 BROADCAST = "255.255.255.255"
 
-# Writing is limited to the one setup that has been recorded and tested.
+OUTPUT, INPUT = 1, 2
+ESP, ARTNET = 0, 1
+DIRECTIONS = {"output": OUTPUT, "input": INPUT}
+PROTOCOLS = {"esp": ESP, "artnet": ARTNET}
+NAME_FIELD = 20  # including the zero byte at the end
+
+# Writing is limited to this type and firmware, and to settings that were recorded.
 KNOWN_TYPE = b"\x00\x0b"
 KNOWN_FIRMWARE = 22  # 2.2
 KNOWN_NAME = b"Open DMX Ethernet"
 KNOWN_REPLY = KNOWN_NAME + bytes([0, 0, 0, 1, 1]) + bytes(14) + b"\xff" * 16 + bytes(4)
-KNOWN_SETTINGS = bytes([1]) + KNOWN_NAME + bytes([0, 0, 1, 1, 1, 0])
+# What NMU 1.85 left in the unused end of the name field. A real node accepted it.
+NAME_FILL = bytes(NAME_FIELD - 1) + b"\x01"
 
 
-def config_packet(node_type, ip, mac):
+class Settings(NamedTuple):
+    """Everything the node stores except its address."""
+    name: bytes
+    direction: int
+    protocol: int
+    universe: int  # Art-Net: subnet * 16 + universe
+
+    def describe(self):
+        """The settings as text, by name."""
+        artnet = self.protocol == ARTNET
+        return {"name": ascii(self.name.decode("latin-1")),
+                "direction": "input" if self.direction == INPUT else "output",
+                "protocol": "Art-Net" if artnet else "ESP",
+                "universe": (f"subnet {self.universe >> 4}, universe {self.universe & 15}" if artnet
+                             else f"universe {self.universe}")}
+
+
+KNOWN_SETTINGS = Settings(KNOWN_NAME, OUTPUT, ARTNET, 0)
+
+
+def config_packet(node_type, ip, mac, settings=KNOWN_SETTINGS):
+    name = settings.name + b"\0"
+    rest = b"\x01" + name + NAME_FILL[len(name):] + bytes(settings[1:])
     return (b"ESCP" + node_type + ipaddress.IPv4Address(ip).packed + mac
-            + len(KNOWN_SETTINGS).to_bytes(2, "big") + KNOWN_SETTINGS)
+            + len(rest).to_bytes(2, "big") + rest)
+
+
+def read_settings(reply):
+    """The settings in a search reply, or None if they contain something unknown."""
+    if len(reply) < 50:
+        return None
+    name, end, _ = reply[27:27 + NAME_FIELD].partition(b"\0")
+    settings = Settings(name, *reply[47:50])
+    if (not end or not is_plain(name) or settings.direction not in DIRECTIONS.values()
+            or settings.protocol not in PROTOCOLS.values()):
+        return None
+    return settings
+
+
+def is_plain(name):
+    """Only printable ASCII characters."""
+    return all(32 <= c < 127 for c in name)
 
 
 def restart_packet(mac):
@@ -41,7 +90,38 @@ def restart_packet(mac):
 
 def is_known_setup(reply):
     return (reply[10:12] == KNOWN_TYPE and reply[12] == KNOWN_FIRMWARE
-            and reply[24:27] == b"\x01\0\0" and reply[27:] == KNOWN_REPLY)
+            and reply[24:27] == b"\x01\0\0" and read_settings(reply) is not None
+            and reply[50:] == KNOWN_REPLY[23:])
+
+
+def changed_settings(old, name=None, direction=None, protocol=None, subnet=None, universe=None):
+    """The old settings with the given changes. Raises ValueError if they don't fit together."""
+    new = old._replace(name=old.name if name is None else name,
+                       direction=DIRECTIONS.get(direction, old.direction),
+                       protocol=PROTOCOLS.get(protocol, old.protocol))
+    if new.protocol == ESP:
+        if subnet is not None:
+            raise ValueError("ESP has no subnet. Use --universe with 0 to 255.")
+        return new if universe is None else new._replace(universe=universe)
+    if universe is not None and universe > 15:
+        raise ValueError("Art-Net universes go from 0 to 15. Use --subnet for the rest.")
+    return new._replace(universe=(old.universe >> 4 if subnet is None else subnet) << 4
+                        | (old.universe & 15 if universe is None else universe))
+
+
+def name_option(text):
+    if not (text.isascii() and is_plain(text.encode()) and 1 <= len(text) < NAME_FIELD):
+        raise argparse.ArgumentTypeError(
+            f"the name needs 1 to {NAME_FIELD - 1} characters, without accents or special characters")
+    return text.encode()
+
+
+def number_option(highest):
+    def parse(text):
+        if not re.fullmatch("[0-9]{1,3}", text) or int(text) > highest:
+            raise argparse.ArgumentTypeError(f"{text!r} is not a number from 0 to {highest}")
+        return int(text)
+    return parse
 
 
 def masked(reply):
@@ -151,9 +231,20 @@ def wait_for_restart(tx, rx, seconds=20):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description="IP configuration for the Enttec ODE Mk1 (unofficial)")
+    p = argparse.ArgumentParser(description="Configuration tool for the Enttec ODE Mk1 (unofficial)")
     p.add_argument("--set-ip", metavar="IP", type=ipaddress.IPv4Address, help="new address (dry run)")
-    p.add_argument("--write", action="store_true", help="really send the new address")
+    p.add_argument("--name", type=name_option, help="new device name, up to 19 characters (dry run)")
+    p.add_argument("--subnet", metavar="N", type=number_option(15),
+                   help="new Art-Net subnet, 0 to 15 (dry run)")
+    p.add_argument("--universe", metavar="N", type=number_option(255),
+                   help="new universe, 0 to 15, with ESP 0 to 255 (dry run)")
+    p.add_argument("--protocol", choices=PROTOCOLS, help="new protocol (dry run)")
+    p.add_argument("--direction", choices=DIRECTIONS,
+                   help="output: network to DMX, input: DMX to network (dry run)")
+    p.add_argument("--write", action="store_true", help="really send the new settings")
+    p.add_argument("--broadcast", action="store_true",
+                   help="send to all devices, for a node outside this computer's range; "
+                        "only the node with the right MAC address obeys")
     p.add_argument("--other-range", action="store_true",
                    help="allow a new address outside this computer's range")
     p.add_argument("--restart", action="store_true", help="only restart the node")
@@ -162,12 +253,16 @@ def main(argv=None):
                    help="macOS: use the network port that leads to this address (default: %(default)s)")
     p.add_argument("--interface", metavar="NAME", help="macOS: use this network port, e.g. en11")
     a = p.parse_args(argv)
-    if a.write and not a.set_ip:
-        p.error("--write needs --set-ip")
+    changes = {k: getattr(a, k) for k in ("name", "direction", "protocol", "subnet", "universe")}
+    change = bool(a.set_ip) or any(v is not None for v in changes.values())
+    if a.write and not change:
+        p.error("--write needs --set-ip or another new setting")
+    if a.broadcast and not (change or a.restart):
+        p.error("--broadcast needs a new setting or --restart")
     if a.other_range and not a.set_ip:
         p.error("--other-range needs --set-ip")
-    if a.restart and a.set_ip:
-        p.error("use either --restart or --set-ip")
+    if a.restart and change:
+        p.error("use either --restart or new settings")
 
     iface = a.interface or find_interface(a.near)
     print("network port:", iface or "system default")
@@ -186,47 +281,66 @@ def main(argv=None):
         sys.exit(f"Can't search on this network port ({e.strerror}).")
     for mac, (ip, d) in nodes.items():
         print(f"found: {ip}  mac {masked_mac(mac)}  type {d[10:12].hex()}  firmware {d[12] / 10}")
+        settings = read_settings(d) if d[10:12] == KNOWN_TYPE else None
+        if settings:
+            print("settings:", ", ".join(settings.describe().values()))
         if a.raw:
             print("reply:", masked(d))
     if not nodes:
         sys.exit("No node found.")
-    if not (a.restart or a.set_ip):
+    if not (a.restart or change):
         return
     if len(nodes) > 1:
         sys.exit("More than one node found. Connect only the one you want to change.")
 
     (mac, (old_ip, reply)), = nodes.items()
+    target = (BROADCAST if a.broadcast else old_ip, COMMAND_PORT)
     if a.restart:
         try:
-            rx.sendto(restart_packet(mac), (old_ip, COMMAND_PORT))
+            rx.sendto(restart_packet(mac), target)
         except OSError as e:
             sys.exit(f"Sending the restart failed ({e.strerror}). Check the cable and power.")
-        print("restart sent to", old_ip)
+        print("restart sent to", target[0])
         wait_for_restart(tx, rx)
         return
 
     if not is_known_setup(reply):
         sys.exit("This node's type, firmware or settings differ from the tested ones. Nothing sent.\n"
                  "Please open an issue with the output of --raw.")
-    config = config_packet(reply[10:12], a.set_ip, mac)
-    print(f"change: {old_ip} -> {a.set_ip}")
+    old = read_settings(reply)
+    new_ip = str(a.set_ip or old_ip)
+    try:
+        new = changed_settings(old, **changes)
+    except ValueError as e:
+        sys.exit(f"{e}\nNothing sent.")
+    if (new_ip, new) == (old_ip, old):
+        print("The node already has these settings. Nothing sent.")
+        return
+    config = config_packet(reply[10:12], new_ip, mac, new)
+    if new_ip != old_ip:
+        print(f"change address: {old_ip} -> {new_ip}")
+    before, after = old.describe(), new.describe()
+    for key in before:
+        if before[key] != after[key]:
+            print(f"change {key}: {before[key]} -> {after[key]}")
     print("packet:", config.hex(" "))
     if not a.write:
         print("Dry run, nothing changed. Add --write to send it.")
         return
 
     try:
-        rx.sendto(config, (old_ip, COMMAND_PORT))
+        rx.sendto(config, target)
     except OSError as e:
-        sys.exit(f"Sending the settings failed ({e.strerror}). The address has probably not changed.\n"
+        sys.exit(f"Sending the settings failed ({e.strerror}). They have probably not changed.\n"
                  "Check the cable and power, then run the tool without options to see the\n"
-                 "node's address before you try again.")
-    print("settings sent to", old_ip)
+                 "node's settings before you try again. If the node is outside this computer's\n"
+                 "range, add --broadcast.")
+    print("settings sent to", target[0])
     if not wait_for_restart(tx, rx):  # firmware 2.2 appears to restart by itself
         try:
-            rx.sendto(restart_packet(mac), (old_ip, COMMAND_PORT))
-            print("restart sent to", old_ip)
-        except OSError as e:  # the settings are out, so still check the address below
+            rx.sendto(restart_packet(mac), target)
+            print("restart sent to", target[0])
+        except OSError as e:  # the settings are out, so still check them below
             print(f"restart not sent ({e.strerror})")
         wait_for_restart(tx, rx)
     tx.close()
@@ -238,9 +352,17 @@ def main(argv=None):
         sys.exit(f"Network port not ready ({e.strerror}). Run the tool again without options.")
     if not now:
         sys.exit("No answer yet. Wait a moment and run the tool again without options.")
-    if now[0] != str(a.set_ip):
-        sys.exit(f"node is still at {now[0]} - NOT changed")
-    print("node is now at", now[0], "- success")
+    ip, settings = now[0], read_settings(now[1])
+    if ip != new_ip:
+        sys.exit(f"node is {'still ' if ip == old_ip else ''}at {ip}, not at {new_ip} - NOT changed")
+    if settings != new:
+        shown = ", ".join(settings.describe().values()) if settings else "unknown values"
+        sys.exit(f"node is at {ip}, but its settings are NOT as requested: {shown}")
+    print("settings:", ", ".join(new.describe().values()))
+    print("node is now at", ip, "- success")
+    if ip != old_ip:
+        print(f"Unplug the node's power once before another device uses {old_ip}. Until then,\n"
+              "the node may keep answering there too.")
 
 
 if __name__ == "__main__":
