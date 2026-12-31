@@ -125,6 +125,13 @@ python3 -m unittest discover tests
 The tests use a simulated node and don't touch the network. GitHub Actions runs
 them on Linux, macOS and Windows after every push.
 
+## Thanks
+
+Thanks to [2bbb](https://github.com/2bbb), the author of
+[NMUCompat](https://github.com/2bbb/NMUCompat), an open-source replacement for NMU on
+macOS. Its protocol notes and hardware tests helped to explain the name field, broadcast
+commands and the old address that stays active. If you'd like a Mac app, have a look at it.
+
 ## More
 
 - [PROTOCOL.md](PROTOCOL.md): packet formats, open questions and sources

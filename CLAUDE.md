@@ -16,7 +16,10 @@ The maintainer's node is in live use and has to keep working.
 
 ## Sources
 
-- Use only public documents and network traffic from the maintainer's own device.
+- Use only public documents, network traffic from the maintainer's own device, and
+  [NMUCompat](https://github.com/2bbb/NMUCompat) (MIT license).
+- Mark what comes only from NMUCompat as "Reported" in the docs. It doesn't count as
+  recorded evidence for `is_known_setup()`.
 - Don't decompile or disassemble NMU or EMU.
 - Don't copy code from Wireshark (GPL) or OLA.
 
